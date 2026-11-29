@@ -70,7 +70,7 @@ jobs:
       contents: read
     steps:
       - name: Monitor hosted runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2
         with:
           egress-policy: audit
       - name: Checkout protected native controller
@@ -138,7 +138,7 @@ jobs:
       NATIVE_BOOT_ORIGIN_REVISION: ${{ inputs.native_boot_revision }}
     steps:
       - name: Monitor hosted runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2
         with:
           egress-policy: audit
       - name: Checkout protected release controller
@@ -211,7 +211,7 @@ jobs:
       contents: read
     steps:
       - name: Monitor hosted runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2
         with:
           egress-policy: audit
       - name: Checkout protected native controller
@@ -274,7 +274,7 @@ jobs:
       NATIVE_BOOT_ORIGIN_REVISION: ${{ inputs.native_boot_revision }}
     steps:
       - name: Monitor hosted runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2
         with:
           egress-policy: audit
       - name: Checkout protected release controller
