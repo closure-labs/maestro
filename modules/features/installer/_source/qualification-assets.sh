@@ -10,6 +10,13 @@ if [[ -z "$repo_root" ]]; then
   repo_root=$(git rev-parse --show-toplevel)
 fi
 cd "$repo_root"
+flake_ref="path:$repo_root"
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+  [[ ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ && $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+  # Share the build step's evaluation and store inputs, even after large
+  # generated files and restored media land in the checkout.
+  flake_ref="git+file:$repo_root?shallow=1&rev=$GITHUB_SHA"
+fi
 runner_temp=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
 diagnostics="$runner_temp/maestro-qualification-diagnostics"
 mkdir -p "$diagnostics"
@@ -40,9 +47,9 @@ trap cleanup EXIT
 maestro-ci-security-inventory-preflight
 nix config show substituters
 nix config show trusted-public-keys
-determinate_out=$(nix eval --accept-flake-config --raw .#nixosConfigurations.maestro.config.nix.package.upstream.outPath)
+determinate_out=$(nix eval --accept-flake-config --raw "$flake_ref#nixosConfigurations.maestro.config.nix.package.upstream.outPath")
 nix path-info --store https://install.determinate.systems "$determinate_out"
-xo_out=$(nix eval --accept-flake-config --raw .#packages.x86_64-linux.xen-orchestra-ce.outPath)
+xo_out=$(nix eval --accept-flake-config --raw "$flake_ref#packages.x86_64-linux.xen-orchestra-ce.outPath")
 maestro-ci-qualification-cache "$xo_out"
 
 stage_begin media
@@ -56,7 +63,7 @@ jq -n --arg mode "$QUALIFICATION_MODE" \
 case "$QUALIFICATION_MODE" in
   qualify-media|qualify-media-reuse-evidence)
     media_manifest="$diagnostics/media.json"
-    flake-plan-runner --flake "path:$repo_root" --plan lib.ciPlans.x86_64-linux.media \
+    flake-plan-runner --flake "$flake_ref" --plan lib.ciPlans.x86_64-linux.media \
       --manifest "$media_manifest" --timings "$diagnostics/media.timings.json" \
       2> >(tee "$diagnostics/media-build.log" >&2)
     ;;
@@ -84,19 +91,19 @@ manifest="$diagnostics/evidence.json"
 mapfile -t evidence_attributes < <(jq -r '.evidence.targets[].attribute' "$repo_root/modules/ci/graph/_lib/plans.json")
 derivation_refs=()
 for attribute in "${evidence_attributes[@]}" packages.x86_64-linux.distribution-inventory; do
-  derivation_refs+=("path:$repo_root#$attribute")
+  derivation_refs+=("$flake_ref#$attribute")
 done
 nix derivation show --accept-flake-config "${derivation_refs[@]}" | jq '
   (if has("derivations") then
     if .version == 4 then .derivations else error("Unsupported derivation envelope") end
   else . end) | with_entries(.value |= {outputs})' \
   >"$diagnostics/derivations.json"
-flake-plan-runner --flake "path:$repo_root" --plan lib.ciPlans.x86_64-linux.evidence \
+flake-plan-runner --flake "$flake_ref" --plan lib.ciPlans.x86_64-linux.evidence \
   --manifest "$manifest" --timings "$diagnostics/evidence.timings.json" \
   2> >(tee "$diagnostics/evidence-build.log" >&2)
 # Native scans open every distributed output on this same qualification runner.
 stage_begin distribution-realization
-nix build --accept-flake-config --no-link "path:$repo_root#packages.x86_64-linux.distribution-inventory" \
+nix build --accept-flake-config --no-link "$flake_ref#packages.x86_64-linux.distribution-inventory" \
   2> >(tee "$diagnostics/distribution-build.log" >&2)
 
 sbomnix_out=$(jq -er '.results[] | select(.name == "sbomnix") | .outputs | select(length == 1) | .[0]' "$manifest")
@@ -129,7 +136,7 @@ else
   sbom_work=$(mktemp -d "${runner_temp}/maestro-sbom.XXXXXX")
   (
     cd "$sbom_work"
-    "$sbomnix_out/bin/sbomnix" "path:${repo_root}#packages.x86_64-linux.distribution-inventory"
+    "$sbomnix_out/bin/sbomnix" "$flake_ref#packages.x86_64-linux.distribution-inventory"
   )
   mv "$sbom_work/sbom.spdx.json" maestro-system.spdx.json
   mv "$sbom_work/sbom.cdx.json" maestro-system.cdx.json
