@@ -3,7 +3,7 @@ name: Admit trusted pull request CI
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] Metadata only; protected main executes.
     workflows: [CI, CodeQL Advanced, Collect maintainer decision events]
-    types: [requested, completed]
+    types: [completed]
   schedule:
     - cron: '*/15 * * * *'
   workflow_dispatch:
