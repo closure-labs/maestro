@@ -22,7 +22,7 @@
       };
       maestro-ci-graph-plan = pkgs.writeShellApplication {
         name = "maestro-ci-graph-plan";
-        runtimeInputs = [pkgs.coreutils pkgs.diffutils pkgs.git pkgs.gnutar pkgs.jq ciNix config.packages.maestro-ci-route];
+        runtimeInputs = [pkgs.coreutils pkgs.diffutils pkgs.git pkgs.gnutar pkgs.jq ciNix config.packages.maestro-ci-route config.packages.maestro-ci-audit-reuse];
         text = ''
           export PATH=${lib.makeBinPath [pkgs.python3]}:"$PATH"
           maestro-ci-graph() { python3 ${graphSource}/graph.py "$@"; }
