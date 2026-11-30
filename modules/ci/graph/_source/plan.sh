@@ -16,14 +16,26 @@ if [[ -z "$base" && ${GITHUB_EVENT_NAME:-} =~ ^(workflow_dispatch|schedule)$ ]];
 fi
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/maestro-graph.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
+reused_graph=false
+if [[ ${GITHUB_EVENT_NAME:-} == push && ${GITHUB_REF:-} == refs/heads/main &&
+      ${FORCE_BUILD:-false} != true && ${FORCE_ARTIFACT:-false} != true &&
+      $base =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$base^{commit}"; then
+  mkdir -p "$work/queue"
+  if maestro-ci-audit-reuse --graph "$work/queue" "$base"; then
+    mv "$work/queue/"{candidate,base,derivations}.json "$output/"
+    reused_graph=true
+  fi
+fi
 # Evaluate immutable source archives. A moving bookmark can never be a candidate.
-mkdir -p "$work/candidate"
-git archive "$candidate" | tar -x -C "$work/candidate"
-if ! nix eval --accept-flake-config --no-write-lock-file --json \
-  "path:$work/candidate#lib.ciGraph.x86_64-linux" >"$output/candidate.json" 2>"$output/candidate-evaluation.log"; then
-  cat "$output/candidate-evaluation.log" >&2
-  printf 'Candidate graph evaluation failed; no product jobs may consume it.\n' >&2
-  exit 1
+if [[ $reused_graph != true ]]; then
+  mkdir -p "$work/candidate"
+  git archive "$candidate" | tar -x -C "$work/candidate"
+  if ! nix eval --accept-flake-config --no-write-lock-file --json \
+    "path:$work/candidate#lib.ciGraph.x86_64-linux" >"$output/candidate.json" 2>"$output/candidate-evaluation.log"; then
+    cat "$output/candidate-evaluation.log" >&2
+    printf 'Candidate graph evaluation failed; no product jobs may consume it.\n' >&2
+    exit 1
+  fi
 fi
 # A missing/unsupported base selects complete qualification. An invalid candidate
 # cannot describe exact transports and must fail planning before any product work.
@@ -36,13 +48,17 @@ else
   printf 'null\n' >"$output/route.json"
 fi
 if [[ $base =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$base^{commit}"; then
-  mkdir -p "$work/base"
-  git archive "$base" | tar -x -C "$work/base"
-  if nix eval --accept-flake-config --no-write-lock-file --json \
-    "path:$work/base#lib.ciGraph.x86_64-linux" >"$output/base.json" 2>"$output/base-evaluation.log"; then
+  if [[ $reused_graph == true ]]; then
     args+=(--base "$output/base.json")
   else
-    printf 'null\n' >"$output/base.json"
+    mkdir -p "$work/base"
+    git archive "$base" | tar -x -C "$work/base"
+    if nix eval --accept-flake-config --no-write-lock-file --json \
+      "path:$work/base#lib.ciGraph.x86_64-linux" >"$output/base.json" 2>"$output/base-evaluation.log"; then
+      args+=(--base "$output/base.json")
+    else
+      printf 'null\n' >"$output/base.json"
+    fi
   fi
   git diff --name-only "$base" "$candidate" >"$output/changed-inputs.txt"
   args+=(--base-revision "$base" --changed-inputs "$output/changed-inputs.txt")
@@ -53,7 +69,9 @@ if [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${VALIDATE_ONLY:-false} == 
       ${FORCE_BUILD:-false} != true && ${FORCE_ARTIFACT:-false} != true ]]; then
   args+=(--validate-only)
 fi
-if [[ $(jq -r '.schemaVersion // 0' "$output/candidate.json") == 1 ]]; then
+if [[ $reused_graph == true ]]; then
+  args+=(--derivations "$output/derivations.json")
+elif [[ $(jq -r '.schemaVersion // 0' "$output/candidate.json") == 1 ]]; then
   mapfile -t derivations < <(jq -r '.targets[].derivation' "$output/candidate.json" | sort -u)
   nix derivation show "${derivations[@]}" | jq '
     (if has("derivations") then
@@ -94,7 +112,8 @@ if [[ -n ${GITHUB_OUTPUT:-} ]]; then
   } >>"$GITHUB_OUTPUT"
 fi
 jq -n --argjson elapsedSeconds "$(( $(date +%s) - started ))" \
-  '{schemaVersion:1,stage:"graph-planning",elapsedSeconds:$elapsedSeconds}' >"$output/timings.json"
+  --argjson queueGraphReused "$reused_graph" \
+  '{schemaVersion:1,stage:"graph-planning",elapsedSeconds:$elapsedSeconds,queueGraphReused:$queueGraphReused}' >"$output/timings.json"
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
   {
     printf '### CI derivation comparison (%s)\n\n' "$(jq -r .mode "$output/plan.json")"

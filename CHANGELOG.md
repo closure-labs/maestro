@@ -29,6 +29,10 @@ correspond to published GitHub tags.
 - Give cold qualification-output evaluation the same bounded 15-minute budget
   as graph equivalence, without extending authentication or transfer deadlines.
 
+- Reuse verified queue graph evaluations for identical protected-main pushes,
+  and share an immutable Nix flake reference across hosted build and media
+  qualification so restored media and generated files never enter the source snapshot.
+
 - Check each CodeQL attempt once and reevaluate findings authority on scan and review
   events, without keeping a runner waiting for human approval. Gate all CodeQL
   findings through the existing protected-main maintainer authority check. One

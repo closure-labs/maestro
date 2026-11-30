@@ -112,9 +112,11 @@ grep -Fq 'xoPackages.${config.maestro.xo.channel}' "$TEST_ROOT/modules/features/
 if grep -Fq 'git ls-remote --tags' "$TEST_ROOT/modules/features/operator/menu/_source/backend/action.sh"; then
   fail "XOA update still depends on removed moving channel tags"
 fi
-grep -Fq '.#packages.x86_64-linux.xen-orchestra-ce' \
+# The variable reference must remain literal in the packaged command source.
+# shellcheck disable=SC2016
+grep -Fq '"$flake_ref#packages.x86_64-linux.xen-orchestra-ce.outPath"' \
   "$TEST_ROOT/modules/features/installer/_source/qualification-assets.sh" \
-  || fail "installer workflow does not build Xen Orchestra explicitly"
+  || fail "installer workflow does not evaluate the exact Xen Orchestra output"
 # The variable reference must remain literal in the workflow source.
 # shellcheck disable=SC2016
 grep -Fq 'maestro-ci-qualification-cache "$xo_out"' \
