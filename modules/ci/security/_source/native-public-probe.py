@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Read-only official release integrity; never current health or risk admission."""
+from contextlib import contextmanager
 import gzip
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -29,6 +31,16 @@ refresh = module('public_probe_refresh', 'MAESTRO_NATIVE_REFRESH_SOURCE', 'nativ
 BUDGET_SECONDS = 3000
 MAX_ISO = 32 * 1024**3
 MAX_DOCUMENT = 64 * 1024**2
+
+
+@contextmanager
+def probe_stage(name):
+    try:
+        yield
+    except Exception as error:
+        if not hasattr(error, 'public_probe_stage'):
+            error.public_probe_stage = name
+        raise
 
 
 def select(policy, api=native.api):
@@ -119,24 +131,35 @@ def assets(bundle, target, root, api=native.api, transfer=download, verify=nativ
             require(not stream.read(1), 'Public SBOM exceeds authenticated inventory')
         require(digest.hexdigest() == native.file_hash(original), 'Public SBOM differs from authenticated inventory')
     spdx = native.load_json(bundle['directory'] / 'maestro-system.spdx.json')
-    for predicate in ('https://slsa.dev/provenance/v1', 'https://spdx.dev/Document/v2.3'):
-        proof = verify('attestation', 'verify', str(iso), '--repo', native.REPO,
-            '--signer-workflow', native.REPO + '/.github/workflows/release.yml', '--source-ref', 'refs/heads/main',
-            '--source-digest', target['publicationRevision'], '--signer-digest', target['publicationRevision'],
-            '--deny-self-hosted-runners', '--predicate-type', predicate, '--format', 'json')
-        def matches(row):
-            statement = row.get('verificationResult', {}).get('statement', {})
-            return statement.get('predicateType') == predicate and any(
-                s.get('name') == filename and s.get('digest', {}).get('sha256') == target['isoSha256']
-                for s in statement.get('subject', [])) and (predicate != 'https://spdx.dev/Document/v2.3' or statement.get('predicate') == spdx)
-        require(isinstance(proof, list) and any(matches(row) for row in proof), 'Exact final-name ISO provenance/SPDX required')
+    with probe_stage('final-iso-attestations'):
+        for predicate in ('https://slsa.dev/provenance/v1', 'https://spdx.dev/Document/v2.3'):
+            # gh's full JSON repeats the SPDX document inside the encoded
+            # bundle and the decoded statement. Keep only matching statements
+            # from its cryptographically verified results, deduplicated.
+            projection = (
+                '[.[].verificationResult.statement | select(.predicateType == '
+                + json.dumps(predicate) + ' and any(.subject[]; .name == ' + json.dumps(filename)
+                + ' and .digest.sha256 == ' + json.dumps(target['isoSha256']) + '))] | unique'
+            )
+            proof = verify('attestation', 'verify', str(iso), '--repo', native.REPO,
+                '--signer-workflow', native.REPO + '/.github/workflows/release.yml', '--source-ref', 'refs/heads/main',
+                '--source-digest', target['publicationRevision'], '--signer-digest', target['publicationRevision'],
+                '--deny-self-hosted-runners', '--predicate-type', predicate, '--format', 'json', '--jq', projection,
+                max_response=MAX_DOCUMENT + native.MAX_RESPONSE)
+            require(isinstance(proof, list) and any(
+                statement.get('predicateType') == predicate and any(
+                    s.get('name') == filename and s.get('digest', {}).get('sha256') == target['isoSha256']
+                    for s in statement.get('subject', []))
+                and (predicate != 'https://spdx.dev/Document/v2.3' or statement.get('predicate') == spdx)
+                for statement in proof), 'Exact final-name ISO provenance/SPDX required')
     iso.unlink()
     return dict(isoBytesVerified=True, releaseAssetsVerified=True, finalNameAttestationsVerified=True)
 
 
 def run():
     policy = os.environ.get('GITHUB_SHA')
-    target = select(policy)
+    with probe_stage('release-receipt'):
+        target = select(policy)
     loader = module('public_probe_stage', 'MAESTRO_NATIVE_STAGE_SOURCE', 'native-stage.py')
     reader = module('public_probe_reader', 'MAESTRO_NATIVE_CONSUMER_SOURCE', '../../../release/consumer/_source/consumer-probe.py')
     with tempfile.TemporaryDirectory(prefix='maestro-public-probe-', dir=os.environ.get('RUNNER_TEMP')) as temp:
@@ -144,13 +167,18 @@ def run():
         directory = root / 'original'
         payload = root / 'public'
         payload.mkdir()
-        origin = loader.stage_refresh(directory, target['runId'], target['runAttempt'], target['revision'], None, discover_origin=True)
-        with native.verified_inventory(directory, target['runId'], target['runAttempt'], target['revision'],
+        with probe_stage('retained-evidence'):
+            origin = loader.stage_refresh(directory, target['runId'], target['runAttempt'], target['revision'], None, discover_origin=True)
+        with probe_stage('original-inventory'), native.verified_inventory(
+                directory, target['runId'], target['runAttempt'], target['revision'],
                 Path(os.environ['MAESTRO_NATIVE_PREPARE_POLICY']), origin, policy_revision=policy) as bundle:
             refresh.official_binding(bundle, target)
-            result = assets(bundle, target, payload)
-            result.update(reader.probe(bundle['product'], publication.CACHE, publication.KEY))
-            current(target, policy)
+            with probe_stage('public-assets'):
+                result = assets(bundle, target, payload)
+            with probe_stage('cold-public-cache'):
+                result.update(reader.probe(bundle['product'], publication.CACHE, publication.KEY))
+            with probe_stage('release-readback'):
+                current(target, policy)
     result.update(status='verified-public-release-integrity', authorization=False, publicationReady=False,
         findingsAccepted=False, currentHealthVerified=False, inventoryVerified=True, narBytesVerified=True,
         tag=target['tag'], sourceRevision=target['revision'], sourceRun=target['runId'], sourceAttempt=target['runAttempt'])
@@ -167,5 +195,7 @@ if __name__ == '__main__':
         main()
     except (ValueError, KeyError, TypeError, OSError, EOFError, subprocess.SubprocessError, MemoryError, RecursionError) as error:
         publication.emit(dict(status='blocked', authorization=False, publicationReady=False,
-            findingsAccepted=False, currentHealthVerified=False, error=type(error).__name__), error=True)
+            findingsAccepted=False, currentHealthVerified=False, error=type(error).__name__,
+            probeStage=getattr(error, 'public_probe_stage', 'setup'),
+            **native.failure_context(error)), error=True)
         sys.exit(2)

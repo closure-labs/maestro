@@ -239,6 +239,10 @@ correspond to published GitHub tags.
 
 ### Fixed
 
+- Keep the public release probe within its output bound by inspecting only
+  verified ISO attestation statements. Include the failed verification stage
+  in the probe receipt.
+
 - Link maintainer authority checks to their workflow and CodeQL findings to
   their scan. Distinguish pending review from verification failure and
   suppress repeated identical checks.

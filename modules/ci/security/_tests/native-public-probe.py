@@ -47,13 +47,19 @@ class Probe(unittest.TestCase):
         row = next(r for r in self.remote if str(r['id'])==args[-1].split('/')[-1])
         self.assertTrue(kwargs['check']); self.assertEqual(kwargs['timeout'],600); self.assertIn('preexec_fn',kwargs)
         kwargs['stdout'].write(self.data[row['name']])
-    def verify(self,*args):
+    def verify(self,*args,max_response):
         self.proofs.append(args); predicate=args[args.index('--predicate-type')+1]
         self.assertEqual(args[args.index('--source-digest')+1],P)
         self.assertEqual(args[args.index('--signer-digest')+1],P)
         self.assertIn('--deny-self-hosted-runners',args)
-        return [dict(verificationResult=dict(statement=dict(predicateType=predicate,
-            subject=[dict(name=self.base+'.iso',digest=dict(sha256='f'*64 if self.forge else self.sha(self.iso)))],predicate=self.spdx)))]
+        self.assertGreater(max_response, probe.native.MAX_RESPONSE)
+        projection = args[args.index('--jq')+1]
+        statement = dict(predicateType=predicate,
+            subject=[dict(name=self.base+'.iso',digest=dict(sha256='f'*64 if self.forge else self.sha(self.iso)))],predicate=self.spdx)
+        record = dict(verificationResult=dict(statement=statement))
+        # Match the GitHub CLI's projection before Python receives its output.
+        return json.loads(subprocess.check_output(['jq', '-c', projection],
+            input=json.dumps([record,record]), text=True))
     def run_assets(self):
         return probe.assets(dict(directory=self.original),self.target,self.payload,api=self.api,
             transfer=lambda row,path:probe.download(row,path,execute=self.execute),verify=self.verify)
@@ -85,6 +91,11 @@ class Probe(unittest.TestCase):
     def test_download_error_propagates(self):
         def fail(*args,**kwargs): raise subprocess.CalledProcessError(7,args)
         with self.assertRaises(subprocess.CalledProcessError): probe.download(self.remote[0],self.payload/'one',execute=fail)
+    def test_nested_probe_stage_keeps_specific_failure(self):
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            with probe.probe_stage('public-assets'), probe.probe_stage('final-iso-attestations'):
+                raise subprocess.CalledProcessError(7,['fixture command'])
+        self.assertEqual(error.exception.public_probe_stage,'final-iso-attestations')
     def test_selection_requires_protected_context(self):
         env=dict(GITHUB_REPOSITORY=probe.native.REPO,GITHUB_REF='refs/heads/main',GITHUB_EVENT_NAME='schedule')
         for change in (dict(GITHUB_REPOSITORY='other/repo'),dict(GITHUB_REF='refs/heads/topic'),dict(GITHUB_EVENT_NAME='push')):
