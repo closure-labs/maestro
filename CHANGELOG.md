@@ -239,6 +239,10 @@ correspond to published GitHub tags.
 
 ### Fixed
 
+- Keep the public release probe within its output bound by inspecting only
+  verified ISO attestation statements. Include the failed verification stage
+  in the probe receipt.
+
 - Reuse the native exact original/fresh evidence selector in inactive release
   staging, allowing fresh health for unchanged artifacts without rebuilding
   them or accepting unreviewed findings.
