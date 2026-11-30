@@ -29,9 +29,12 @@ class GitHub(fixtures.GitHub):
         self.queue_sha = MERGE
         self.queue_error = None
         self.queue_refs = []
+        self.authority_checks = []
         self.jobs = {'total_count': 1, 'jobs': [{'name': 'collect', 'status': 'completed', 'conclusion': 'success'}]}
 
     def __call__(self, endpoint):
+        if '/check-runs?' in endpoint:
+            return {'total_count':len(self.authority_checks),'check_runs':self.authority_checks}
         if '/jobs?' in endpoint:
             return self.jobs
         if '/actions/runs/' in endpoint:
@@ -121,7 +124,8 @@ class Checks(unittest.TestCase):
                     with mock.patch.object(mod.codeql_findings, 'prepare', side_effect=error, return_value=report) as prepare:
                         result = mod.run_checks(REPO, 1, BOT, 123, api, post)
                     self.assertEqual(prepare.call_count, len(result['checks']))
-                    self.assertTrue(all(row['conclusion'] == ('success' if outcome == 'approved' else 'failure')
+                    expected = {'approved':'success', 'dismissed':'action_required', 'failed':'failure'}[outcome]
+                    self.assertTrue(all(row['conclusion'] == expected
                                         for row in calls))
 
     def test_governance_requires_current_exact_human_review(self):
@@ -264,7 +268,7 @@ class Checks(unittest.TestCase):
             return {'app': {'id': 123}}
         result = mod.run_checks(REPO, 1, BOT, 123, api, post)
         self.assertEqual(result['checks'][0]['status'], 'review-required')
-        self.assertEqual(calls[0][1]['conclusion'], 'failure')
+        self.assertEqual(calls[0][1]['conclusion'], 'action_required')
         with self.assertRaises(mod.authority.AuthorityError):
             mod.run_checks(REPO, 1, BOT, 999, api, post)
 
@@ -280,9 +284,24 @@ class Checks(unittest.TestCase):
         api.collector.update(event='pull_request_review', pull_requests=[])
         api.reviews = [review]
         mod.run_checks(REPO, 2, BOT, 123, api, post)
-        self.assertEqual([body['conclusion'] for body in calls], ['failure', 'success'])
+        self.assertEqual([body['conclusion'] for body in calls], ['action_required', 'success'])
         self.assertEqual([body['head_sha'] for body in calls], [HEAD, HEAD])
         self.assertEqual(self.packet_validator.call_count, 1)
+
+    def test_identical_observation_is_reused_but_state_transition_posts(self):
+        api = GitHub()
+        details = f'https://github.com/{REPO}/actions/runs/20'
+        calls = []
+        def post(endpoint, body):
+            calls.append(body)
+            row = dict(body, id=len(calls), app={'id':123})
+            api.authority_checks.append(row)
+            return row
+        for run_id in (20,21):
+            mod.post_check(REPO, HEAD, 'action_required', 'Waiting for review', 123, post,
+                           details_url=f'https://github.com/{REPO}/actions/runs/{run_id}', github=api)
+        mod.post_check(REPO, HEAD, 'success', 'Review verified', 123, post, details_url=details, github=api)
+        self.assertEqual([body['conclusion'] for body in calls], ['action_required','success'])
 
     def test_review_completion_reconciles_previously_unapproved_proposal(self):
         import reconciliation
@@ -299,7 +318,7 @@ class Checks(unittest.TestCase):
                 mock.patch.object(reconciliation, 'command') as command, \
                 mock.patch.object(mod, 'post_check') as post:
             mod.run_checks(REPO, 1, BOT, 123, api)
-            self.assertEqual(post.call_args.args[2], 'failure')
+            self.assertEqual(post.call_args.args[2], 'action_required')
             self.assertEqual(reconciliation.queue_proposal(cfg, 7), 'awaiting-review')
             command.assert_not_called()
             api.collector.update(event='pull_request_review', pull_requests=[])
@@ -319,7 +338,7 @@ class Checks(unittest.TestCase):
             with self.subTest(event=event), mock.patch.object(mod, 'post_check') as post:
                 result = mod.run_checks(REPO, 1, BOT, 123, api)
                 self.assertEqual(result['checks'][0]['status'], 'review-required')
-                self.assertEqual(post.call_args.args[2], 'failure')
+                self.assertEqual(post.call_args.args[2], 'action_required')
 
     def test_ordinary_issue_comment_does_not_post_authority(self):
         api = GitHub()
@@ -350,7 +369,7 @@ class Checks(unittest.TestCase):
             with self.subTest(case=case), mock.patch.object(mod, 'post_check') as post:
                 result = mod.run_checks(REPO, 1, BOT, 123, api)
                 self.assertEqual(result['checks'][0]['status'], 'review-required')
-                self.assertEqual(post.call_args.args[2], 'failure')
+                self.assertEqual(post.call_args.args[2], 'action_required')
 
     def test_head_races_never_publish_success_on_previously_selected_sha(self):
         # collector lookup, publisher selection, verifier entry, two author
@@ -369,7 +388,7 @@ class Checks(unittest.TestCase):
                 return api(endpoint)
             with self.subTest(change_at=change_at), mock.patch.object(mod, 'post_check') as post:
                 result = mod.run_checks(REPO, 1, BOT, 123, changing)
-                self.assertEqual(result['checks'][0]['status'], 'review-required')
+                self.assertEqual(result['checks'][0]['status'], 'verification-failed')
                 self.assertEqual(post.call_args.args[1:3], (HEAD, 'failure'))
 
     def test_review_or_role_withdrawn_during_packet_validation_blocks_success(self):
@@ -383,7 +402,7 @@ class Checks(unittest.TestCase):
             self.packet_validator.side_effect = withdraw
             with self.subTest(case=case), mock.patch.object(mod, 'post_check') as post:
                 mod.run_checks(REPO, 1, BOT, 123, api)
-                self.assertEqual(post.call_args.args[2], 'failure')
+                self.assertEqual(post.call_args.args[2], 'action_required')
 
     def test_security_authority_boundary_paths(self):
         for path in ('modules/ci/inventory/future-helper.py', 'modules/features/xo/storage.nix',
@@ -511,7 +530,7 @@ class FindingsIntegration(unittest.TestCase):
             return {'app': {'id': 5384448}}
         with mock.patch.object(mod, 'announce_report'):
             mod.run_checks(REPO, 1, BOT, 5384448, api, post)
-        self.assertEqual(calls[0]['conclusion'], 'failure')
+        self.assertEqual(calls[0]['conclusion'], 'action_required')
         self.assertIn('/maestro accept-codeql', calls[0]['output']['summary'])
 
 

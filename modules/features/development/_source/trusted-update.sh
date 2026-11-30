@@ -19,7 +19,7 @@ ci_poll_interval=${CI_POLL_INTERVAL:-5}
 read_pr() {
   gh pr view "$PR_NUMBER" \
     --repo "$GITHUB_REPOSITORY" \
-    --json id,author,baseRefName,headRefName,headRefOid,headRepository,mergeCommit,mergeStateStatus,state,title,url
+    --json id,author,baseRefName,headRefName,headRefOid,headRepository,isDraft,mergeCommit,mergeStateStatus,state,title,url
 }
 
 validate_pr() {
@@ -29,6 +29,7 @@ validate_pr() {
   author=$(jq -er .author.login <<<"$candidate")
   author=${author#app/}
   [[ $(jq -er .state <<<"$candidate") == OPEN ]]
+  [[ $(jq -r .isDraft <<<"$candidate") == false ]]
   [[ $(jq -er .title <<<"$candidate") == "$EXPECTED_TITLE" ]]
   [[ "$author" == "$EXPECTED_AUTHOR" ]]
   [[ $(jq -er .baseRefName <<<"$candidate") == "$DEFAULT_BRANCH" ]]
@@ -86,10 +87,53 @@ validate_changes() {
     "repos/${GITHUB_REPOSITORY}/contents/VERSION?ref=${head_sha}") == "$EXPECTED_VERSION" ]]
 }
 
+enqueue_if_ready() {
+  local queue_state current_pr queued
+  # GraphQL variables are supplied separately and must stay literal here.
+  # shellcheck disable=SC2016
+  queue_state=$(gh api graphql -f query='
+    query($id: ID!) {
+      node(id: $id) { ... on PullRequest { id headRefOid isInMergeQueue mergeStateStatus } }
+    }' -f id="$(jq -er .id <<<"$pr")")
+  jq -e --arg head "$head_sha" '.data.node.headRefOid == $head' <<<"$queue_state" >/dev/null
+  if [[ $(jq -r .data.node.isInMergeQueue <<<"$queue_state") == true ||
+        $(jq -r .data.node.mergeStateStatus <<<"$queue_state") != CLEAN ]]; then
+    return
+  fi
+  current_pr=$(read_pr)
+  [[ $(jq -er .headRefOid <<<"$current_pr") == "$head_sha" ]]
+  if [[ $(jq -er .state <<<"$current_pr") == MERGED ]]; then
+    return
+  fi
+  validate_pr "$current_pr"
+  validate_changes "$current_pr"
+  # Enabling auto-merge is not proof of queue membership. Use the protected
+  # enqueue operation, preserving atomic head binding and the normal queue CI.
+  # shellcheck disable=SC2016
+  queued=$(GH_TOKEN="$MERGE_QUEUE_TOKEN" gh api graphql -f query='
+    mutation($id: ID!, $head: GitObjectID!) {
+      enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) {
+        mergeQueueEntry { id pullRequest { id headRefOid } }
+      }
+    }' -f id="$(jq -er .id <<<"$current_pr")" -f head="$head_sha")
+  jq -e --arg id "$(jq -er .id <<<"$current_pr")" --arg head "$head_sha" '
+    .data.enqueuePullRequest.mergeQueueEntry as $entry |
+    ($entry.id | type == "string" and length > 0) and
+    $entry.pullRequest.id == $id and $entry.pullRequest.headRefOid == $head
+  ' <<<"$queued" >/dev/null
+}
+
 pr=$(read_pr)
 validate_pr "$pr"
 validate_changes "$pr"
 head_sha=$(jq -er .headRefOid <<<"$pr")
+# Completion events only enqueue a currently ready, allowlisted head.
+# The scheduled/manual path handles missing runs and branch recovery.
+if [[ ${QUEUE_READY_ONLY:-false} == true ]]; then
+  : "${MERGE_QUEUE_TOKEN:?MERGE_QUEUE_TOKEN must be configured for protected queue admission}"
+  enqueue_if_ready
+  exit 0
+fi
 default_sha=$(gh api \
   "repos/${GITHUB_REPOSITORY}/commits/${DEFAULT_BRANCH}" \
   --jq .sha)
@@ -174,8 +218,7 @@ validate_changes "$pr"
 [[ $(jq -er .headRefOid <<<"$pr") == "$head_sha" ]] || {
   echo 'Trusted update head changed while locating CI; retry validation.' >&2; exit 1;
 }
-# Queue admission needs a personal token so GitHub emits merge_group checks.
-# Keep reads, branch updates and CI dispatches on the job's GITHUB_TOKEN.
+# Use the separately scoped queue token for merge-queue admission.
 : "${MERGE_QUEUE_TOKEN:?MERGE_QUEUE_TOKEN must be configured for protected queue admission}"
 GH_TOKEN="$MERGE_QUEUE_TOKEN" gh pr merge \
   --repo "$GITHUB_REPOSITORY" \
@@ -183,42 +226,6 @@ GH_TOKEN="$MERGE_QUEUE_TOKEN" gh pr merge \
   --merge \
   --match-head-commit "$head_sha" \
   "$pr_url"
-
-enqueue_if_ready() {
-  local queue_state current_pr queued
-  # GraphQL variables are supplied separately and must stay literal here.
-  # shellcheck disable=SC2016
-  queue_state=$(gh api graphql -f query='
-    query($id: ID!) {
-      node(id: $id) { ... on PullRequest { id headRefOid isInMergeQueue mergeStateStatus } }
-    }' -f id="$(jq -er .id <<<"$pr")")
-  jq -e --arg head "$head_sha" '.data.node.headRefOid == $head' <<<"$queue_state" >/dev/null
-  if [[ $(jq -r .data.node.isInMergeQueue <<<"$queue_state") == true ||
-        $(jq -r .data.node.mergeStateStatus <<<"$queue_state") != CLEAN ]]; then
-    return
-  fi
-  current_pr=$(read_pr)
-  [[ $(jq -er .headRefOid <<<"$current_pr") == "$head_sha" ]]
-  if [[ $(jq -er .state <<<"$current_pr") == MERGED ]]; then
-    return
-  fi
-  validate_pr "$current_pr"
-  validate_changes "$current_pr"
-  # Enabling auto-merge is not proof of queue membership. Use the protected
-  # enqueue operation, preserving atomic head binding and the normal queue CI.
-  # shellcheck disable=SC2016
-  queued=$(GH_TOKEN="$MERGE_QUEUE_TOKEN" gh api graphql -f query='
-    mutation($id: ID!, $head: GitObjectID!) {
-      enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) {
-        mergeQueueEntry { id pullRequest { id headRefOid } }
-      }
-    }' -f id="$(jq -er .id <<<"$current_pr")" -f head="$head_sha")
-  jq -e --arg id "$(jq -er .id <<<"$current_pr")" --arg head "$head_sha" '
-    .data.enqueuePullRequest.mergeQueueEntry as $entry |
-    ($entry.id | type == "string" and length > 0) and
-    $entry.pullRequest.id == $id and $entry.pullRequest.headRefOid == $head
-  ' <<<"$queued" >/dev/null
-}
 
 # The asynchronous queue helper must also turn a green auto-merge request into
 # an actual queue entry; pending checks return immediately without watching.

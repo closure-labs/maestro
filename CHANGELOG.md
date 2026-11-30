@@ -247,6 +247,12 @@ correspond to published GitHub tags.
   verified ISO attestation statements. Include the failed verification stage
   in the probe receipt.
 
+- Link maintainer authority checks to their workflow and CodeQL findings to
+  their scan. Distinguish pending review from verification failure and
+  suppress repeated identical checks.
+- Enqueue ready allowlisted automation updates after CI or review verification
+  using the Decider App's scoped merge-queue permission.
+
 - Reuse the native exact original/fresh evidence selector in inactive release
   staging, allowing fresh health for unchanged artifacts without rebuilding
   them or accepting unreviewed findings.

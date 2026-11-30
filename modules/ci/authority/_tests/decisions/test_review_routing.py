@@ -36,6 +36,8 @@ class API:
     def __call__(self, endpoint):
         self.calls.append(endpoint)
         self.mutate(endpoint)
+        if '/check-runs?' in endpoint:
+            return {'check_runs': [], 'total_count': 0}
         if self.failure and '/commits/' in endpoint:
             raise self.failure
         if '/actions/runs/' in endpoint:
@@ -78,7 +80,8 @@ class ReviewRouting(unittest.TestCase):
         self.addCleanup(patcher.stop)
     def test_measured_gets_and_writes_for_one_five_ten_open_prs(self):
         for governed in (False, True):
-            per_pr = 29 if governed else 9
+            # Read the exact-head App check once before publishing a result.
+            per_pr = 30 if governed else 10
             for count in (1, 5, 10):
                 baseline = API(count, governed, verified=False)
                 old = baseline.check()
@@ -91,6 +94,7 @@ class ReviewRouting(unittest.TestCase):
                 self.assertEqual(len(targeted.posts), 1)
                 self.assertEqual(len(targeted.calls), per_pr + 4)
                 self.assertEqual(targeted.posts[0][1]['head_sha'], HEAD)
+                self.assertEqual(sum(f'/commits/{HEAD}/check-runs?' in call for call in targeted.calls), 1)
                 self.assertFalse(any('state=open&base=main' in call for call in targeted.calls))
                 # Final canonical PR reads and repeated live review/membership
                 # reads remain, irrespective of how many unrelated PRs exist.
@@ -159,7 +163,7 @@ class ReviewRouting(unittest.TestCase):
             result = api.check()
             self.assertEqual(result['checks'][0]['status'],'review-required')
             self.assertEqual(len(api.posts),1)
-            self.assertEqual(api.posts[0][1]['conclusion'],'failure')
+            self.assertEqual(api.posts[0][1]['conclusion'],'action_required')
 
     def test_final_review_and_head_races_cannot_reuse_old_authority(self):
         api = API(5)
@@ -168,13 +172,13 @@ class ReviewRouting(unittest.TestCase):
                 api.pulls[7].reviews.clear()
         api.mutate = revoke
         self.assertEqual(api.check()['checks'][0]['status'],'review-required')
-        self.assertEqual(api.posts[0][1]['conclusion'],'failure')
+        self.assertEqual(api.posts[0][1]['conclusion'],'action_required')
         api = API(5)
         def move(endpoint):
             if endpoint.endswith('/pulls/7') and api.calls.count(endpoint)==4:
                 api.pulls[7].pr['head']['sha']='e'*40
         api.mutate = move
-        self.assertEqual(api.check()['checks'][0]['status'],'review-required')
+        self.assertEqual(api.check()['checks'][0]['status'],'verification-failed')
         self.assertEqual(api.posts[0][1]['conclusion'],'failure')
 
     def test_second_operation_reads_every_route_and_authority_again(self):
