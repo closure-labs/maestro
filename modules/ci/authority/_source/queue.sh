@@ -10,7 +10,9 @@ set -euo pipefail
 
 bot_login=$(jq -er .botLogin "${MAESTRO_SYSTEM_ROOT:-$PWD}/modules/ci/authority/_source/decision-policy.json")
 
-pull_requests=$(gh api --paginate \
+# List candidates with the workflow read token; identity checks and queue
+# mutations still use the scoped Decider token.
+pull_requests=$(GH_TOKEN="${QUEUE_INVENTORY_TOKEN:-$GH_TOKEN}" gh api --paginate \
   "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" \
   --slurp)
 

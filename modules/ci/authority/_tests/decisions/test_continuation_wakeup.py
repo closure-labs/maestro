@@ -230,6 +230,10 @@ class NativeHealthWorkflow(unittest.TestCase):
         self.assertIn('workflows: [Collect maintainer decision events, CodeQL Advanced]', authority)
         self.assertIn('name == \'CodeQL Advanced\' && contains(fromJSON(\'["in_progress","completed"]\'), github.event.action) &&', authority)
         self.assertIn('ci:decision:check', authority)
+        self.assertIn('MAESTRO_AUTHORITY_READ_TOKEN: ${{ github.token }}', authority)
+        queue = (root / '.github/workflows/queue-automation.yml').read_text()
+        self.assertIn('QUEUE_INVENTORY_TOKEN: ${{ github.token }}', queue)
+        self.assertIn('MERGE_QUEUE_TOKEN: ${{ steps.queue-token.outputs.token }}', queue)
         self.assertIn('permission-checks: write', authority)
         self.assertNotIn('ci:decision:reconcile', authority)
 

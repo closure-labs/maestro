@@ -476,12 +476,20 @@ grep -Fq 'automation/weekly-flake-input-refresh' \
   "$TEST_ROOT/modules/ci/authority/_source/queue.sh" \
   || fail "trusted flake updates are not eligible for the automation queue"
 # shellcheck disable=SC2016
-yq -e '
-  .jobs.enqueue.permissions.actions == "write" and
-  .jobs.enqueue.permissions.contents == "write" and
-  .jobs.enqueue.permissions."pull-requests" == "write"
-' "$TEST_ROOT/.github/workflows/queue-automation.yml" >/dev/null \
-  || fail "trusted update validation lacks required dispatch and merge permissions"
+yq -o=json '.' "$TEST_ROOT/.github/workflows/queue-automation.yml" | jq -e '
+  .jobs.enqueue as $job |
+  ($job.permissions == {"contents": "read", "pull-requests": "read"}) and
+  ($job.steps[] | select(.id == "queue-token") |
+    .with."permission-actions" == "write" and
+    .with."permission-contents" == "write" and
+    .with."permission-pull-requests" == "write" and
+    .with."permission-merge-queues" == "write") and
+  ($job.steps[] | select(.name == "Verify, validate, and enqueue updates") |
+    .env.QUEUE_INVENTORY_TOKEN == "${{ github.token }}" and
+    .env.GH_TOKEN == "${{ steps.queue-token.outputs.token }}" and
+    .env.MERGE_QUEUE_TOKEN == "${{ steps.queue-token.outputs.token }}")
+' >/dev/null \
+  || fail "trusted queue must use read-only inventory and scoped Decider writes"
 grep -Fq '"growpart"' "$TEST_ROOT/modules/features/xcp-ng/guest/service.nix" \
   || fail "installed appliance does not enable cloud-init growpart"
 grep -Fq '"resizefs"' "$TEST_ROOT/modules/features/xcp-ng/guest/service.nix" \
