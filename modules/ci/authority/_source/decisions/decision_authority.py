@@ -102,6 +102,18 @@ def api_failure_details(status, headers, output):
     return ''.join('; ' + name + '=' + value for name, value in fields.items())
 
 
+def workflow_read_environment(endpoint):
+    """Use the job token only for repository-local Actions and Git data GETs."""
+    token = os.environ.get('MAESTRO_AUTHORITY_READ_TOKEN')
+    repository = os.environ.get('GITHUB_REPOSITORY', '')
+    prefix = f'repos/{repository}/'
+    if (not token or repository != SOLE_REVIEW_REPOSITORY or not endpoint.startswith(prefix)
+            or not re.match(r'(?:actions/|contents/|git/(?:ref|matching-refs|trees|commits|blobs)/)',
+                            endpoint[len(prefix):])):
+        return {}
+    return {'env': dict(os.environ, GH_TOKEN=token)}
+
+
 @diagnostics.requests.github
 def github_api(endpoint):
     diagnostics.count('apiWrapperInvocations')
@@ -122,7 +134,8 @@ def github_api(endpoint):
                 diagnostics.count('apiTransportInvocations')
                 result = operations.run(['gh', 'api', '--method', 'GET', '--include', endpoint],
                                         stdout=output, stderr=subprocess.DEVNULL,
-                                        timeout=retry.remaining(), check=False, preexec_fn=bound_output)
+                                        timeout=retry.remaining(), check=False, preexec_fn=bound_output,
+                                        **workflow_read_environment(endpoint))
             except github_retry.RetryDeadline:
                 raise AuthorityError('GitHub authority GET retry deadline exhausted') from None
             except OSError as error:

@@ -9,6 +9,12 @@ correspond to published GitHub tags.
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep routine authority evidence reads and queue inventory off the shared
+  Decider API quota. Decider still authenticates reviewer eligibility, posts
+  checks and enqueues the exact approved head.
+
 ### Changed
 
 - Consolidate CI from thirteen jobs to seven. Build, inventory, scan and installer
