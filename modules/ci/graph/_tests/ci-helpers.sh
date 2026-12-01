@@ -573,7 +573,8 @@ if [[ "$1 $2" == 'pr view' ]]; then
     --arg author "${FAKE_AUTHOR:-release-bot}" \
     --arg head "$fake_head" \
     --arg state "$fake_state" \
-    '{id:"PR_fixture",author:{login:$author},baseRefName:"main",headRefName:"automation/test",headRefOid:$head,headRepository:{nameWithOwner:"example/maestro"},mergeCommit:{oid:"merged123"},mergeStateStatus:"CLEAN",state:$state,title:"Trusted update",url:"https://example.invalid/pr/1"}'
+    --argjson draft "${FAKE_DRAFT:-false}" \
+    '{id:"PR_fixture",author:{login:$author},baseRefName:"main",headRefName:"automation/test",headRefOid:$head,headRepository:{nameWithOwner:"example/maestro"},isDraft:$draft,mergeCommit:{oid:"merged123"},mergeStateStatus:"CLEAN",state:$state,title:"Trusted update",url:"https://example.invalid/pr/1"}'
 elif [[ "$1 $2" == 'run list' ]]; then
   if [[ -n ${FAKE_DISPATCH_MARKER:-} && ! -e $FAKE_DISPATCH_MARKER ]]; then
     printf '[]\n'
@@ -719,6 +720,24 @@ env PATH="$temporary/bin:$PATH" "${trusted_env[@]}" FAKE_QUEUE_PRESENT=false \
   FAKE_WATCH_MARKER="$temporary/watched" FAKE_ENQUEUE_LOG="$temporary/enqueue.log" \
   "$MAESTRO_CI_TRUSTED_UPDATE"
 [[ -s $temporary/enqueue.log && ! -e $temporary/watched ]]
+
+# Workflow completion events only enqueue eligible, ready heads.
+event_env=(
+  "${trusted_env[@]}"
+  QUEUE_READY_ONLY=true
+  FAKE_QUEUE_PRESENT=false
+  FAKE_WATCH_MARKER="$temporary/watched"
+  FAKE_ENQUEUE_LOG="$temporary/enqueue.log"
+)
+rm -f "$temporary/merge.log" "$temporary/enqueue.log"
+env PATH="$temporary/bin:$PATH" "${event_env[@]}" FAKE_QUEUE_STATE=BLOCKED "$MAESTRO_CI_TRUSTED_UPDATE"
+[[ ! -e $temporary/enqueue.log && ! -e $temporary/merge.log && ! -e $temporary/watched ]]
+if env PATH="$temporary/bin:$PATH" "${event_env[@]}" FAKE_DRAFT=true "$MAESTRO_CI_TRUSTED_UPDATE"; then
+  printf 'Trusted update accepted a draft PR.\n' >&2; exit 1
+fi
+[[ ! -e $temporary/enqueue.log && ! -e $temporary/merge.log ]]
+env PATH="$temporary/bin:$PATH" "${event_env[@]}" "$MAESTRO_CI_TRUSTED_UPDATE"
+[[ -s $temporary/enqueue.log && ! -e $temporary/merge.log && ! -e $temporary/watched ]]
 rm -f "$temporary/bin/sleep"
 
 env PATH="$temporary/bin:$PATH" "${trusted_env[@]}" \
