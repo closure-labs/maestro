@@ -9,6 +9,12 @@ correspond to published GitHub tags.
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep routine authority evidence reads and queue inventory off the shared
+  Decider API quota. Decider still authenticates reviewer eligibility, posts
+  checks and enqueues the exact approved head.
+
 ### Changed
 
 - Consolidate CI from thirteen jobs to seven. Build, inventory, scan and installer
@@ -28,6 +34,10 @@ correspond to published GitHub tags.
 
 - Give cold qualification-output evaluation the same bounded 15-minute budget
   as graph equivalence, without extending authentication or transfer deadlines.
+
+- Reuse verified queue graph evaluations for identical protected-main pushes,
+  and share an immutable Nix flake reference across hosted build and media
+  qualification so restored media and generated files never enter the source snapshot.
 
 - Check each CodeQL attempt once and reevaluate findings authority on scan and review
   events, without keeping a runner waiting for human approval. Gate all CodeQL
@@ -238,6 +248,16 @@ correspond to published GitHub tags.
   without historical decision selection, SBOM regeneration or closure re-export.
 
 ### Fixed
+
+- Keep the public release probe within its output bound by inspecting only
+  verified ISO attestation statements. Include the failed verification stage
+  in the probe receipt.
+
+- Link maintainer authority checks to their workflow and CodeQL findings to
+  their scan. Distinguish pending review from verification failure and
+  suppress repeated identical checks.
+- Enqueue ready allowlisted automation updates after CI or review verification
+  using the Decider App's scoped merge-queue permission.
 
 - Reuse the native exact original/fresh evidence selector in inactive release
   staging, allowing fresh health for unchanged artifacts without rebuilding

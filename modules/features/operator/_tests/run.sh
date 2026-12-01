@@ -112,9 +112,11 @@ grep -Fq 'xoPackages.${config.maestro.xo.channel}' "$TEST_ROOT/modules/features/
 if grep -Fq 'git ls-remote --tags' "$TEST_ROOT/modules/features/operator/menu/_source/backend/action.sh"; then
   fail "XOA update still depends on removed moving channel tags"
 fi
-grep -Fq '.#packages.x86_64-linux.xen-orchestra-ce' \
+# The variable reference must remain literal in the packaged command source.
+# shellcheck disable=SC2016
+grep -Fq '"$flake_ref#packages.x86_64-linux.xen-orchestra-ce.outPath"' \
   "$TEST_ROOT/modules/features/installer/_source/qualification-assets.sh" \
-  || fail "installer workflow does not build Xen Orchestra explicitly"
+  || fail "installer workflow does not evaluate the exact Xen Orchestra output"
 # The variable reference must remain literal in the workflow source.
 # shellcheck disable=SC2016
 grep -Fq 'maestro-ci-qualification-cache "$xo_out"' \
@@ -474,12 +476,20 @@ grep -Fq 'automation/weekly-flake-input-refresh' \
   "$TEST_ROOT/modules/ci/authority/_source/queue.sh" \
   || fail "trusted flake updates are not eligible for the automation queue"
 # shellcheck disable=SC2016
-yq -e '
-  .jobs.enqueue.permissions.actions == "write" and
-  .jobs.enqueue.permissions.contents == "write" and
-  .jobs.enqueue.permissions."pull-requests" == "write"
-' "$TEST_ROOT/.github/workflows/queue-automation.yml" >/dev/null \
-  || fail "trusted update validation lacks required dispatch and merge permissions"
+yq -o=json '.' "$TEST_ROOT/.github/workflows/queue-automation.yml" | jq -e '
+  .jobs.enqueue as $job |
+  ($job.permissions == {"contents": "read", "pull-requests": "read"}) and
+  ($job.steps[] | select(.id == "queue-token") |
+    .with."permission-actions" == "write" and
+    .with."permission-contents" == "write" and
+    .with."permission-pull-requests" == "write" and
+    .with."permission-merge-queues" == "write") and
+  ($job.steps[] | select(.name == "Verify, validate, and enqueue updates") |
+    .env.QUEUE_INVENTORY_TOKEN == "${{ github.token }}" and
+    .env.GH_TOKEN == "${{ steps.queue-token.outputs.token }}" and
+    .env.MERGE_QUEUE_TOKEN == "${{ steps.queue-token.outputs.token }}")
+' >/dev/null \
+  || fail "trusted queue must use read-only inventory and scoped Decider writes"
 grep -Fq '"growpart"' "$TEST_ROOT/modules/features/xcp-ng/guest/service.nix" \
   || fail "installed appliance does not enable cloud-init growpart"
 grep -Fq '"resizefs"' "$TEST_ROOT/modules/features/xcp-ng/guest/service.nix" \

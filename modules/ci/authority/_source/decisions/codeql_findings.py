@@ -346,7 +346,8 @@ def ordinary_acceptance(api, repository, number, head, review, report):
     available = ready_checks(api, repository, number, head)
     require(not any(row[1] == submitted for row in available), 'report and approval timestamp ordering is ambiguous')
     rows = [row for row in available if row[1] < submitted]
-    require(rows, 'Approve after the protected findings-ready check is available')
+    if not rows:
+        raise authority.HumanDecisionRequired('CodeQL findings: Approve after the protected findings-ready check is available')
     # Latest pre-review report is the only unambiguous thing that approval can
     # accept. A same-head scan with different findings cannot revive old consent.
     newest = max(rows, key=lambda row: row[0])
@@ -354,7 +355,8 @@ def ordinary_acceptance(api, repository, number, head, review, report):
             and all(row[2]['digest'] == newest[2]['digest'] for row in rows if row[1] == newest[1]),
             'ambiguous report-ready ordering')
     original = newest[2]
-    require(original['digest'] == report['digest'], 'findings or scanner changed since review')
+    if original['digest'] != report['digest']:
+        raise authority.HumanDecisionRequired('CodeQL findings: findings or scanner changed since review')
     require(artifact_snapshot(api, repository, original['run'], original['attempt'], head) == original['artifacts'],
             'reviewed original reports changed or expired')
     return newest
@@ -413,7 +415,8 @@ def enforce(api, repository, number, head, target, loader=download, *, report=No
             body = review['body'] or ''
             accepted = None
             if body.strip() != command:
-                require('/maestro accept-codeql' not in body, hint)
+                if '/maestro accept-codeql' in body:
+                    raise authority.HumanDecisionRequired(hint)
                 accepted = ordinary_acceptance(api, repository, number, head, review, report)
         current = latest_run(api, repository, target, event)
         require((current['id'], current['run_attempt']) == (report['run'], report['attempt']),

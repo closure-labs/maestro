@@ -12,14 +12,14 @@ CHECK = 'Maintainer decision authority'
 MARKER = re.compile(r'\n<!-- maestro-codeql-receipt (\{[^\n]+\}) -->$')
 
 
-def latest_check(api, repository, sha):
+def latest_check(api, repository, sha, app_id=APP_ID):
     value = api(f'repos/{repository}/commits/{sha}/check-runs?check_name=Maintainer%20decision%20authority&filter=all&per_page=100')
     runs = value.get('check_runs') if isinstance(value, dict) else None
     findings.require(isinstance(runs, list) and type(value.get('total_count')) is int
                      and len(runs) == value['total_count'] and len(runs) <= 100,
                      'incomplete authority check inventory')
     matches = [check for check in runs if isinstance(check, dict)
-               and check.get('name') == CHECK and check.get('app', {}).get('id') == APP_ID]
+               and check.get('name') == CHECK and check.get('app', {}).get('id') == app_id]
     for check in matches:
         findings.require(type(check.get('id')) is int and check['id'] > 0 and check.get('head_sha') == sha,
                          'invalid App check identity')

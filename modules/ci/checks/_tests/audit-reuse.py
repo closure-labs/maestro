@@ -171,6 +171,26 @@ class ReuseTests(unittest.TestCase):
                 self.assertFalse(module.restore(env, NOW))
             self.assertEqual(list(Path(temporary).iterdir()), [])
 
+    def test_graph_reuse_binds_exact_revisions_and_evaluated_bytes(self):
+        base = 'b' * 40
+        values = {'candidate.json': b'{}', 'base.json': b'{}', 'derivations.json': b'{}'}
+        graph_digest = module.digest(b'{}')
+        values['plan.json'] = json.dumps(dict(candidateRevision=SHA, baseRevision=base,
+            candidateGraphSha256=graph_digest, baseGraphSha256=graph_digest,
+            evaluatedDerivationsSha256=graph_digest)).encode()
+        reference = dict(planSha256=module.digest(values['plan.json']), graphSha256=graph_digest)
+        archive = make_zip(values)
+        artifact = dict(digest='sha256:' + module.digest(archive))
+        self.assertEqual(module.graph_files(archive, artifact, reference, SHA, base),
+                         {name: value for name, value in values.items() if name != 'plan.json'})
+        with self.assertRaisesRegex(ValueError, 'same revisions'):
+            module.graph_files(archive, artifact, reference, SHA, 'c' * 40)
+        for name in values:
+            changed = make_zip(dict(values, **{name: b'{"changed":true}'}))
+            with self.subTest(file=name), self.assertRaisesRegex(ValueError, 'differs'):
+                module.graph_files(changed, dict(digest='sha256:' + module.digest(changed)),
+                                   reference, SHA, base)
+
     def test_workflow_preserves_full_audit_and_signing(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
         self.assertIn('ci:repository-audit', workflow)

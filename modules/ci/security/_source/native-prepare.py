@@ -66,11 +66,11 @@ def failure_context(error):
     return value
 
 
-def response(*args):
+def response(*args, max_response=MAX_RESPONSE):
     # Fixed GET/verification calls only. Spool rather than buffer CLI output;
     # kernel file limits bound both stdout and stderr, including failed calls.
     def limit():
-        resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_RESPONSE, MAX_RESPONSE))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (max_response, max_response))
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
             operations.run(['gh', *args], stdout=out, stderr=err, check=True, timeout=90, preexec_fn=limit)
@@ -97,7 +97,7 @@ def response(*args):
             if match:
                 error.native_http_status = int(match[1])
             raise
-        require(out.tell() <= MAX_RESPONSE and err.tell() <= MAX_RESPONSE, 'Oversized verification response')
+        require(out.tell() <= max_response and err.tell() <= max_response, 'Oversized verification response')
         out.seek(0)
         return json.load(out)
 

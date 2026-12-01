@@ -15,6 +15,7 @@ import decision_authority as authority
 import review_routing
 import recovery_context
 import codeql_findings
+import codeql_verdict
 from common import config, parser, emit, run, main_revision
 CHECK_NAME = 'Maintainer decision authority'
 COLLECTOR = '.github/workflows/decision-events.yml'
@@ -30,16 +31,31 @@ def governed(path):
     return path in GOVERNED_FILES or path.startswith(GOVERNED_PREFIXES)
 
 
-def post_check(repository, sha, conclusion, summary, app_id, api_post=None, *, receipt=None):
+def post_check(repository, sha, conclusion, summary, app_id, api_post=None, *, receipt=None,
+               details_url=None, github=None):
     if not authority.SHA.fullmatch(sha):
         raise authority.AuthorityError('Check target must be an immutable SHA')
     body = {'name': CHECK_NAME, 'head_sha': sha, 'status': 'completed' if conclusion else 'in_progress',
             'output': {'title': CHECK_NAME, 'summary': summary[:60000]}}
     if conclusion is not None:
         body['conclusion'] = conclusion
+    if details_url:
+        body['details_url'] = details_url
     if receipt is not None:
         body['external_id'] = f'codeql-v1:{receipt["run"]}:{receipt["attempt"]}:{receipt["digest"]}'
         body['output']['summary'] += '\n<!-- maestro-codeql-receipt ' + json.dumps(receipt, sort_keys=True, separators=(',', ':')) + ' -->'
+    # Preserve append-only transitions. A new check ID lets the read-only
+    # verdict detect an intervening change to the decision while verifying it.
+    try:
+        existing = codeql_verdict.latest_check(github or authority.github_api, repository, sha, app_id)
+    except authority.AuthorityError:
+        # An unavailable history must never suppress a fresh blocking result.
+        existing = None
+    if (existing and (existing.get('details_url') == details_url
+            or (existing.get('details_url') or '').startswith(f'https://github.com/{repository}/actions/runs/'))
+            and all(existing.get(key) == body.get(key) for key in ('status', 'conclusion', 'external_id'))
+            and all(existing.get('output', {}).get(key) == value for key, value in body['output'].items())):
+        return existing
     if api_post is None:
         result = subprocess.run(['gh', 'api', '--method', 'POST', f'repos/{repository}/check-runs', '--input', '-'],
                                 input=json.dumps(body), text=True, capture_output=True, timeout=60)
@@ -71,6 +87,7 @@ def announce_report(repository, number, head, report, app_id, api, api_post=None
     if pull.get('state') != 'open' or pull.get('head', {}).get('sha') != head:
         raise authority.AuthorityError('PR changed before findings-ready publication')
     body = {'name': codeql_findings.READY_CHECK, 'head_sha': head, 'status': 'completed', 'conclusion': 'neutral',
+            'details_url': f'https://github.com/{repository}/actions/runs/{report["run"]}',
             'external_id': f'codeql-ready-v1:{report["run"]}:{report["attempt"]}:{report["digest"]}',
             'output': {'title': 'Authenticated findings ready for human review; no acceptance granted',
                        'summary': codeql_findings.review_hint(repository, head, report) +
@@ -391,10 +408,17 @@ def run_checks(repository, run_id, expected_bot, app_id, github=None, api_post=N
         except codeql_findings.AnalysisPending as error:
             result = {'pullRequest': number, 'target': sha, 'status': 'analysis-pending', 'reason': str(error)}
             summary, conclusion = 'Waiting for current CodeQL scanner jobs; no authority granted.', None
-        except (authority.AuthorityError, ValueError, KeyError, TypeError) as error:
+        except authority.HumanDecisionRequired as error:
             result = {'pullRequest': number, 'target': sha, 'status': 'review-required', 'reason': str(error)}
-            summary, conclusion = 'Maintainer decision required: ' + str(error), 'failure'
-        post_check(repository, sha, conclusion, summary, app_id, api_post, receipt=receipt)
+            summary, conclusion = 'Maintainer decision required: ' + str(error), 'action_required'
+        except (authority.AuthorityError, ValueError, KeyError, TypeError) as error:
+            result = {'pullRequest': number, 'target': sha, 'status': 'verification-failed', 'reason': str(error)}
+            summary, conclusion = 'Authority verification failed: ' + str(error), 'failure'
+        workflow_run = os.environ.get('GITHUB_RUN_ID', '')
+        details = (f'https://github.com/{repository}/actions/runs/{workflow_run}' if workflow_run.isdecimal()
+                   else f'https://github.com/{repository}/pull/{number}/checks')
+        post_check(repository, sha, conclusion, summary, app_id, api_post,
+                   receipt=receipt, details_url=details, github=api)
         outcomes.append(result)
     return {'schema': 1, 'collectorRun': run_id, 'checks': outcomes}
 

@@ -615,6 +615,39 @@ class Authority(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
             sleep.assert_not_called()
 
+    def test_workflow_token_is_used_only_for_allowlisted_repository_reads(self):
+        prefix = 'repos/closure-labs/maestro/'
+        for path, expected in (
+                ('git/ref/heads/main', 'workflow-read'),
+                ('git/trees/' + 'a' * 40, 'workflow-read'),
+                ('actions/runs/123', 'workflow-read'),
+                ('contents/.github/workflows/codeql.yml?ref=main', 'workflow-read'),
+                ('pulls/123/reviews', 'app'),
+                ('collaborators/reviewer/permission', 'app'),
+                ('commits/' + 'a' * 40 + '/check-runs', 'app'),
+                ('git/refs', 'app')):
+            def request(arguments, **kwargs):
+                self.assertEqual(arguments[3], 'GET')
+                self.assertEqual(kwargs.get('env', os.environ)['GH_TOKEN'], expected)
+                kwargs['stdout'].write(b'HTTP/2.0 200 OK\r\n\r\n{}')
+                return subprocess.CompletedProcess(arguments, 0)
+            with self.subTest(path=path), patch.dict(os.environ, {
+                    'GITHUB_REPOSITORY': 'closure-labs/maestro', 'GH_TOKEN': 'app',
+                    'MAESTRO_AUTHORITY_READ_TOKEN': 'workflow-read'}), \
+                    patch.object(mod.operations, 'run', side_effect=request) as run:
+                endpoint = prefix + path
+                self.assertEqual(mod.github_api(endpoint), {})
+                run.assert_called_once()
+                self.assertEqual(os.environ['GH_TOKEN'], 'app')
+
+    def test_workflow_read_token_never_routes_org_or_cross_repository_queries(self):
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'closure-labs/maestro',
+                                    'MAESTRO_AUTHORITY_READ_TOKEN': 'workflow-read'}):
+            for endpoint in ('orgs/closure-labs/teams/super-admins',
+                             'repos/closure-labs/finite/actions/runs/123',
+                             'https://api.github.com/repos/closure-labs/maestro/actions/runs/123'):
+                self.assertEqual(mod.workflow_read_environment(endpoint), {})
+
     def test_github_api_primary_rate_limit_reports_only_typed_metadata(self):
         response = (b'HTTP/2.0 403 Forbidden\r\nX-RateLimit-Limit: 5000\r\n'
                     b'X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 1792539852\r\n'

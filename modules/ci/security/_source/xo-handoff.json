@@ -2,12 +2,12 @@
   "schema": 1,
   "mode": "official",
   "repository": "closure-labs/xo-nixpkg",
-  "revision": "03faa34fb4486ea8171022cb6ba06b5252089ffe",
+  "revision": "babe6be544d312772f83d6fd937b8f347c27cfd4",
   "channel": "xo-latest",
-  "storePath": "/nix/store/3hxxl14d3ic4gd9vpmaa8hhmcfl8rxxi-xen-orchestra-ce-6.10.0",
-  "narHash": "sha256-t2ihM4LkouBUanQrAa+HRb6cad6b7YaqfT5J/B+f4kE=",
+  "storePath": "/nix/store/8hja8h8727f8mrsgjl11bkplhdmmpwq0-xen-orchestra-ce-6.11.0",
+  "narHash": "sha256-AhGs78omRBzas7dpPRWnAVxMh0xKZ8BBBnD4Y7Ieu8Q=",
   "packet": {
-    "reference": "ghcr.io/closure-labs/xo-nixpkg-products@sha256:f5e867bd3f3ef0aca04903dc7abfa042c3c0024d7d0d8ae584d33dba0477c0c0",
-    "sha256": "e5bad76b7ee9022ceb8c730188047425a66f906d93431770ce21a9863846c9a6"
+    "reference": "ghcr.io/closure-labs/xo-nixpkg-products@sha256:613af94309e411d6d99183caca464691fdfd05fce7de8c592278af08e1251562",
+    "sha256": "b4ee7061b2fb76f52118d548f44c17e268dfa76d5ac98e60ed4e906f738a0d48"
   }
 }

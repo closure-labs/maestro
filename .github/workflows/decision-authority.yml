@@ -44,6 +44,7 @@ jobs:
       - name: Authenticate exact reviewed content and report App-bound check
         env:
           GH_TOKEN: ${{ steps.authority.outputs.token }}
+          MAESTRO_AUTHORITY_READ_TOKEN: ${{ github.token }}
           REGISTRY_TOKEN: ${{ github.token }}
           COLLECTOR_RUN: ${{ github.event.workflow_run.id }}
         run: nix run --accept-flake-config .#devenv -- tasks run --mode single --option 'packages:pkgs!' '' ci:decision:check
