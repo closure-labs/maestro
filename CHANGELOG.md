@@ -11,6 +11,9 @@ correspond to published GitHub tags.
 
 ### Fixed
 
+- Let the protected cache publisher repair a cache with no selected roots yet
+  present, using the authenticated closure and a cold readback.
+
 - Keep routine authority evidence reads and queue inventory off the shared
   Decider API quota. Decider still authenticates reviewer eligibility, posts
   checks and enqueues the exact approved head.
