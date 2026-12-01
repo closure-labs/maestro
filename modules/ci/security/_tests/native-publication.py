@@ -217,13 +217,31 @@ class Publication(unittest.TestCase):
         self.assertEqual(calls,[])
 
     def test_clear_publication_uses_signed_scope_and_cold_probe(self):
-        bundle=self.bundle();selected=pub.native.common.cache_publication.closure(bundle['product']);path=next(iter(selected));calls=[]
-        with patch.dict(os.environ,self.env),patch.object(pub.native,'api',side_effect=self.api):
-            outcome=pub.consume(bundle,self.policy_path,'publish',transport=Path('/fixture'),
-                inspect=lambda *a:dict(status='partial',missing=[path]),restore=lambda *a,**k:(calls.append('restore'),k['closure_metadata'].write_text(json.dumps(selected))),
-                execute=lambda args,**kwargs:calls.append(args),probe=lambda *a:dict(status='verified',downloadedBytesVerified=True),query=lambda paths:selected)
-        self.assertEqual(calls,['restore',['cachix','push','maestro',path]])
-        self.assertEqual(outcome['status'],'verified')
+        bundle=self.bundle();selected=pub.native.common.cache_publication.closure(bundle['product']);path=next(iter(selected))
+        for status,missing in [('partial',[path]),('missing',sorted(selected))]:
+            with self.subTest(status=status):
+                calls=[]
+                def restore(*args, **kwargs):
+                    calls.append('restore')
+                    kwargs['closure_metadata'].write_text(json.dumps(selected))
+                def probe(*args):
+                    calls.append('cold-probe')
+                    return dict(status='verified',downloadedBytesVerified=True)
+                with patch.dict(os.environ,self.env),patch.object(pub.native,'api',side_effect=self.api):
+                    outcome=pub.consume(bundle,self.policy_path,'publish',transport=Path('/fixture'),
+                        inspect=lambda *a:dict(status=status,missing=missing),restore=restore,
+                        execute=lambda args,**kwargs:calls.append(args),probe=probe,query=lambda paths:selected)
+                self.assertEqual(calls,['restore',['cachix','push','maestro',*missing],'cold-probe'])
+                self.assertEqual(outcome['status'],'verified')
+
+    def test_conflicting_or_unavailable_cache_blocks_before_restore(self):
+        bundle=self.bundle()
+        for status in ('conflict','unavailable'):
+            with self.subTest(status=status),patch.dict(os.environ,self.env),patch.object(pub.native,'api',side_effect=self.api):
+                with self.assertRaisesRegex(ValueError,'Conflicting or unavailable cache destination'):
+                    pub.consume(bundle,self.policy_path,'publish',
+                        inspect=lambda *a:dict(status=status),restore=lambda *a,**k:self.fail('Restore reached'),
+                        execute=lambda *a,**k:self.fail('Upload reached'))
 
     def test_already_verified_cache_still_cold_probes_and_never_restores(self):
         bundle=self.bundle();calls=[]
