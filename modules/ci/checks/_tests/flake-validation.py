@@ -111,7 +111,7 @@ if count + 1 == int(os.environ['FAKE_NIX_FAIL_AT']):
         self.assertIn('audit',jobs['verdict']['needs'])
         audit=next(s for s in jobs['audit']['steps'] if s['name']=='Validate repository')
         self.assertIn('ci:repository-audit',audit['run'])
-        self.assertEqual(jobs['audit']['needs'], 'route')
+        self.assertEqual(set(jobs['audit']['needs']), {'route', 'preflight'})
         self.assertNotIn('audit_checks', jobs)
         self.assertNotIn('if', jobs['audit'])  # success of both producers is mandatory
         self.assertEqual(jobs['audit']['permissions'], {'contents': 'read', 'actions': 'read'})
@@ -132,6 +132,21 @@ if count + 1 == int(os.environ['FAKE_NIX_FAIL_AT']):
         required=[c['context'] for r in policy['rules'] if r['type']=='required_status_checks' for c in r['parameters']['required_status_checks']]
         self.assertIn('Required CI verdict',required)
         self.assertNotIn('Ordinary flake validation (non-required)',required)
+
+    def test_preflight_runs_alongside_planning_and_gates_expensive_work(self):
+        value = json.loads(subprocess.check_output(
+            ['yq', '-o=json', '.', str(ROOT / '.github/workflows/ci.yml')], text=True))
+        jobs = value['jobs']
+        preflight = jobs['preflight']
+        self.assertNotIn('needs', preflight)
+        self.assertNotIn('if', preflight)
+        self.assertNotIn('needs', jobs['route'])
+        self.assertEqual(preflight['permissions'], {'contents': 'read'})
+        self.assertTrue(any(step.get('run', '').endswith(' ci:preflight') for step in preflight['steps']))
+        self.assertEqual(set(jobs['qualification']['needs']), {'route', 'preflight'})
+        self.assertIn('preflight', jobs['verdict']['needs'])
+        enforce = next(step for step in jobs['verdict']['steps'] if step['name'] == 'Enforce the conditional CI graph')
+        self.assertEqual(enforce['env']['PREFLIGHT_RESULT'], '${{ needs.preflight.result }}')
 
     def test_task_is_native_and_trial_has_an_explicit_end(self):
         tasks = (ROOT / 'modules/ci/checks/_lib/tasks.nix').read_text()

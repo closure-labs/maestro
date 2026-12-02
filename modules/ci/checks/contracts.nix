@@ -127,7 +127,7 @@
         } ''
           cd ${inputs.self}
           for task in \
-            ci:route ci:classify ci:retained-evidence ci:repository-audit ci:qualification:resolve \
+            ci:route ci:classify ci:retained-evidence ci:preflight ci:repository-audit ci:qualification:resolve \
             ci:qualification:assemble ci:qualification:boot-media ci:qualification:sign-check \
             ci:security:scan ci:security:inventory-preflight ci:security:latest ci:security:policy-drift ci:packer:validate \
             ci:publish ci:cache-validation ci:verdict automation:queue \

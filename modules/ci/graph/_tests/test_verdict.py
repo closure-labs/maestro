@@ -22,7 +22,8 @@ def route(mode):
 
 class VerdictTests(unittest.TestCase):
     def execute(self, mode='qualify-media', **changes):
-        env = dict(os.environ, INCOMING_SECRET_RESULT='success', ROUTE_RESULT='success', AUDIT_RESULT='success',
+        env = dict(os.environ, INCOMING_SECRET_RESULT='success', PREFLIGHT_RESULT='success',
+                   ROUTE_RESULT='success', AUDIT_RESULT='success',
                    CI_PLAN=json.dumps(route(mode)),
                    GITHUB_EVENT_NAME='pull_request', GITHUB_REF='refs/pull/1/merge', GITHUB_SHA='c' * 40,
                    GITHUB_REPOSITORY='closure-labs/maestro', GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1',
@@ -58,7 +59,8 @@ class VerdictTests(unittest.TestCase):
                 self.assertEqual(self.execute(mode), 0)
 
     def test_missing_interrupted_or_unjustified_skips_rejected(self):
-        for key in ('INCOMING_SECRET_RESULT', 'ROUTE_RESULT', 'AUDIT_RESULT', 'QUALIFICATION_RESULT', 'SCAN_RESULT', 'SECURITY_RESULT'):
+        for key in ('INCOMING_SECRET_RESULT', 'PREFLIGHT_RESULT', 'ROUTE_RESULT', 'AUDIT_RESULT',
+                    'QUALIFICATION_RESULT', 'SCAN_RESULT', 'SECURITY_RESULT'):
             for status in ('', 'failure', 'cancelled', 'skipped'):
                 with self.subTest(key=key, status=status):
                     self.assertNotEqual(self.execute(**{key: status}), 0)
