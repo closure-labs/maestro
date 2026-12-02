@@ -20,6 +20,9 @@ correspond to published GitHub tags.
 
 ### Changed
 
+- Run the independent public consumer check after completed stable-release
+  publication and cache repairs for the shipped product.
+
 - Consolidate CI from thirteen jobs to seven. Build, inventory, scan and installer
   boot share one Nix store with local digest-bound manifests; remove intermediate
   closure uploads, the split audit runner, migration-equivalence gate and

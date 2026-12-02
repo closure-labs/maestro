@@ -111,6 +111,39 @@ class Probe(unittest.TestCase):
         with patch.object(probe.refresh,'official_current') as current,patch.object(probe.locator,'fetch',return_value=dict(self.target,receiptSha256='changed')):
             with self.assertRaises(ValueError): probe.current(self.target,P)
             current.assert_called_once()
+    def test_post_release_probe_pins_tag_and_does_not_require_it_to_stay_latest(self):
+        env=dict(GITHUB_REPOSITORY=probe.native.REPO,GITHUB_REF='refs/heads/main',GITHUB_EVENT_NAME='workflow_run')
+        with patch.dict(os.environ,env),patch.object(probe.locator,'fetch',return_value=self.target) as fetch, \
+             patch.object(probe.refresh,'official_current') as latest:
+            self.assertEqual(probe.select(P, tag=self.target['tag']),self.target)
+            fetch.assert_called_once_with(self.target['tag'],None,P,discover_signer=True)
+            probe.current(self.target,P,exact=True)
+            latest.assert_not_called()
+
+    def test_completed_publication_reads_only_the_exact_successful_writer_attempt(self):
+        env=dict(GITHUB_REPOSITORY=probe.native.REPO,GITHUB_REF='refs/heads/main',GITHUB_EVENT_NAME='workflow_run',
+                 NATIVE_PROBE_PUBLISH_RUN='42',NATIVE_PROBE_PUBLISH_ATTEMPT='1',NATIVE_PROBE_PUBLISH_SHA=P)
+        repo=dict(full_name=probe.native.REPO)
+        run=dict(id=42,run_attempt=1,head_sha=P,head_branch='main',event='workflow_dispatch',status='completed',
+                 conclusion='success',repository=repo,head_repository=repo,path='.github/workflows/publication.yml')
+        job=dict(name='native_publish',run_attempt=1,status='completed',conclusion='success')
+        result=dict(status='verified',productHash='b'*64,downloadedBytesVerified=True,signaturesVerified=True)
+        def download(row, root, names, budget, limit):
+            self.assertEqual(limit,2*1024**2)
+            (root / 'native-publication-result.json').write_text(json.dumps(result))
+        with patch.dict(os.environ,env):
+            selected=[]
+            loader=SimpleNamespace(select=lambda *args: selected.append(args),download=download)
+            def api(path):
+                return dict(total_count=1,jobs=[job]) if '/jobs?' in path else run
+            self.assertEqual(probe.completed_publication(loader,api),result)
+            self.assertEqual(selected,[(42,P,'maestro-native-consumer-42-1')])
+            job['conclusion']='skipped'; selected.clear()
+            self.assertIsNone(probe.completed_publication(loader,api))
+            self.assertEqual(selected,[])
+            run['head_repository']={'full_name':'other/repo'}
+            with self.assertRaisesRegex(ValueError,'Untrusted publication completion'):
+                probe.completed_publication(loader,api)
     def test_disk_headroom_checked_before_transfer(self):
         with patch.object(probe.shutil,'disk_usage',return_value=SimpleNamespace(free=0)),self.assertRaises(ValueError): self.run_assets()
         self.assertEqual(self.commands,[])
@@ -130,7 +163,7 @@ class Probe(unittest.TestCase):
              patch.object(probe.native,'verified_inventory',side_effect=inventory),patch.object(probe.refresh,'official_binding'), \
              patch.object(probe,'assets',return_value=dict(isoBytesVerified=True)),patch.object(probe,'current') as current, \
              patch.object(probe.publication,'emit') as emit:
-            probe.run(); current.assert_called_once_with(target,P)
+            probe.run(); current.assert_called_once_with(target,P,exact=False)
             result=emit.call_args.args[0]
             for key in ('authorization','publicationReady','findingsAccepted','currentHealthVerified'): self.assertIs(result[key],False)
             self.assertTrue(result['narBytesVerified']); self.assertTrue(result['inventoryVerified'])

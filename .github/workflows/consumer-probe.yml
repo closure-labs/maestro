@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 name: Public consumer verification
 on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] Read-only, pinned main checks the completed publisher job and bounded receipt.
+    workflows: [Release Maestro, Publish admitted Maestro candidate]
+    branches: [main]
+    types: [completed]
   schedule:
     - cron: "23 10 * * 0"
   workflow_dispatch:
@@ -41,10 +45,14 @@ permissions:
   contents: read
 concurrency:
   group: public-consumer-verification
-  cancel-in-progress: false
+  queue: max
 jobs:
   official_consumer:
-    if: github.repository == 'closure-labs/maestro' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_run == ''))
+    if: >-
+      github.repository == 'closure-labs/maestro' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.native_run == '') ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' &&
+        github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -55,13 +63,16 @@ jobs:
       - name: Checkout protected official consumer
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Set up Nix
         uses: $/.github/actions/setup-nix
       - name: Verify signed official release assets and cold public cache bytes
         env:
           GH_TOKEN: ${{ github.token }}
+          NATIVE_PROBE_PUBLISH_RUN: ${{ github.event.workflow_run.id }}
+          NATIVE_PROBE_PUBLISH_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          NATIVE_PROBE_PUBLISH_SHA: ${{ github.event.workflow_run.head_sha }}
           NATIVE_RESULT_FILE: ${{ runner.temp }}/native-public-consumer-result.json
         run: nix run --accept-flake-config .#devenv -- tasks run --mode single --option 'packages:pkgs!' '' ci:native:public-probe
       - name: Retain bounded integrity-only consumer receipt
