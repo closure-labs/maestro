@@ -30,19 +30,76 @@ REPORTS = {'grype-version.json','cargo-audit-version.txt','scanner-check.grype.j
     'findings.json','grype-findings.json','critical-applicability.json','effective-policy.json',
     'inputs.sha256','source-policy.json','security-result.json','new-high-critical.json',
     'observation-fingerprints.json'}
+AUTOMATIC_EVENTS = ('schedule', 'workflow_run')
+SECURITY_WORKFLOW = '.github/workflows/security.yml'
+
+
+class RefreshDeferred(ValueError):
+    """No current health claim can be made from this invocation."""
+
+
+def automatic_context():
+    return (os.environ.get('GITHUB_REPOSITORY') == native.REPO
+            and os.environ.get('GITHUB_REF') == 'refs/heads/main'
+            and os.environ.get('GITHUB_EVENT_NAME') in AUTOMATIC_EVENTS
+            and re.fullmatch(r'[0-9a-f]{40}', os.environ.get('GITHUB_SHA', '')))
+
+
+def refresh_status(status, reason=None):
+    if os.environ.get('GITHUB_OUTPUT'):
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+            out.write(f'refresh_status={status}\n')
+            if reason is not None:
+                out.write(f'defer_reason={reason}\n')
+    if reason is not None:
+        marker = dict(schemaVersion=1, status=status, reason=reason,
+                      policyRevision=os.environ['GITHUB_SHA'], authorization=False, publicationReady=False)
+        if os.environ.get('NATIVE_REFRESH_STATUS_FILE'):
+            Path(os.environ['NATIVE_REFRESH_STATUS_FILE']).write_text(json.dumps(marker, sort_keys=True) + '\n')
+        print(json.dumps(marker, sort_keys=True))
+
+
+def recovery_needed(api=native.api, now=None):
+    """Find an unresolved recent automatic deferral; no evidence is admitted here."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    workflow = api('actions/workflows/security.yml')
+    require(workflow.get('path') == SECURITY_WORKFLOW and type(workflow.get('id')) is int,
+            'Exact security maintenance workflow required')
+    runs = api('actions/workflows/security.yml/runs?branch=main&per_page=25')['workflow_runs']
+    require(isinstance(runs, list) and len(runs) <= 25, 'Bounded security maintenance history required')
+    for run in runs:
+        if (run.get('event') not in AUTOMATIC_EVENTS or run.get('status') != 'completed'
+                or str(run.get('id')) == os.environ.get('GITHUB_RUN_ID')):
+            continue
+        started = native.common.timestamp(run['created_at'])
+        if not dt.timedelta(0) <= now - started <= dt.timedelta(hours=24):
+            continue
+        require(run.get('workflow_id') == workflow['id'] and run.get('path', '').split('@')[0] == SECURITY_WORKFLOW
+                and run.get('head_branch') == 'main'
+                and all((run.get(key) or {}).get('full_name') == native.REPO
+                        for key in ('repository', 'head_repository'))
+                and all(type(run.get(key)) is int and run[key] > 0 for key in ('id', 'run_attempt')),
+                'Untrusted security maintenance history')
+        artifacts = api(f"actions/runs/{run['id']}/artifacts?per_page=30")
+        require(len(artifacts['artifacts']) == artifacts['total_count'] <= 30,
+                'Bounded maintenance artifact inventory required')
+        names = {row['name'] for row in artifacts['artifacts'] if row.get('expired') is False}
+        if any(f"maestro-native-refresh-deferred-{job}-{run['run_attempt']}" in names for job in ('main', 'official')):
+            return True
+        if run['event'] == 'schedule' or (run['conclusion'] == 'success' and 'maestro-native-health' in names):
+            return False
+    return False
 
 
 
 def select_current_main(api=native.api):
     """One exact protected main producer; metadata schedules verification only."""
     revision=os.environ.get('GITHUB_SHA','')
-    require(os.environ.get('GITHUB_REPOSITORY')==native.REPO
-        and os.environ.get('GITHUB_REF')=='refs/heads/main'
-        and os.environ.get('GITHUB_EVENT_NAME')=='schedule'
-        and re.fullmatch(r'[0-9a-f]{40}',revision), 'Native current-main refresh requires a protected schedule')
+    require(automatic_context(), 'Native current-main refresh requires a protected automatic run')
     branch=api('branches/main')
-    require(branch.get('protected') is True and branch.get('commit',{}).get('sha')==revision,
-            'Refresh policy/main changed before selection')
+    require(branch.get('protected') is True, 'Protected main required')
+    if branch.get('commit',{}).get('sha') != revision:
+        raise RefreshDeferred('superseded-policy')
     workflow=api('actions/workflows/ci.yml')
     require(type(workflow.get('id')) is int and workflow['id']>0
         and workflow.get('path')==native.WORKFLOW and workflow.get('state')=='active','Exact active CI workflow required')
@@ -52,6 +109,15 @@ def select_current_main(api=native.api):
         and rows['total_count']==len(runs) and len(runs)<100
         and all(isinstance(r,dict) for r in runs),'Bounded complete current-main CI inventory required')
     candidates=[r for r in runs if r.get('head_sha')==revision]
+    if os.environ.get('GITHUB_EVENT_NAME') == 'workflow_run':
+        expected_run = os.environ.get('NATIVE_REFRESH_CI_RUN', '')
+        expected_attempt = os.environ.get('NATIVE_REFRESH_CI_ATTEMPT', '')
+        require(re.fullmatch(r'[1-9][0-9]{0,19}', expected_run)
+                and re.fullmatch(r'[1-9][0-9]{0,9}', expected_attempt), 'Exact recovery CI attempt required')
+        candidates = [r for r in candidates if r.get('id') == int(expected_run)
+                      and r.get('run_attempt') == int(expected_attempt)]
+    elif not candidates:
+        raise RefreshDeferred('main-ci-not-ready')
     require(len(candidates)==1,'One successful exact-current-main CI producer required; no historical fallback')
     run=candidates[0];identity=run.get('id');attempt=run.get('run_attempt')
     require(type(identity) is int and identity>0 and type(attempt) is int and attempt>0
@@ -87,9 +153,8 @@ def official_binding(bundle,target):
 
 
 def scheduled_official(policy,api=native.api):
-    require(os.environ.get('GITHUB_REPOSITORY')==native.REPO and os.environ.get('GITHUB_REF')=='refs/heads/main'
-        and os.environ.get('GITHUB_EVENT_NAME')=='schedule' and os.environ.get('GITHUB_SHA')==policy
-,'Scheduled official refresh requires protected main')
+    require(automatic_context() and os.environ.get('GITHUB_SHA') == policy,
+            'Scheduled official refresh requires protected main')
     latest=api('releases/latest')
     require(type(latest.get('id')) is int and latest['id']>0 and latest.get('draft') is False
         and latest.get('prerelease') is False and isinstance(latest.get('tag_name'),str)
@@ -161,7 +226,7 @@ def refresh(bundle, output, cfg, transport, restore, query=identities, scan=None
     require(os.environ.get('GITHUB_REPOSITORY') == native.REPO
             and os.environ.get('GITHUB_REF') == 'refs/heads/main'
             and (os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch' or
-                 (scheduled is True and os.environ.get('GITHUB_EVENT_NAME') == 'schedule'))
+                 (scheduled is True and automatic_context()))
             and os.environ.get('GITHUB_SHA') == policy_revision, 'Protected exact-source refresh required')
     run, attempt = int(os.environ['GITHUB_RUN_ID']), int(os.environ['GITHUB_RUN_ATTEMPT'])
     require(run > 0 and attempt > 0, 'Positive fresh producer identity required')
@@ -298,6 +363,11 @@ def run():
     elif args.select_current_main:
         require(all(v is None for v in (args.run,args.attempt,args.revision,origin)), 'Conflicting automatic/manual refresh identities')
         require(args.policy_revision==os.environ.get('GITHUB_SHA'), 'Scheduled refresh requires exact current policy')
+        require(automatic_context(), 'Protected automatic refresh required')
+        if os.environ.get('GITHUB_EVENT_NAME') == 'workflow_run' and not recovery_needed():
+            refresh_status('not-needed')
+            return
+        refresh_status('eligible')
         args.run,args.attempt,args.revision=select_current_main()
     else:
         require(type(args.run) is int and args.run>0 and type(args.attempt) is int and args.attempt>0
@@ -314,19 +384,30 @@ def run():
             if target is not None:official_binding(bundle,target)
             result=refresh(bundle,args.output,native.common.config(policy),
                 lambda:stage.transport(args.run,args.revision,root/'closure'),distribution.restore,
-                scheduled=(args.select_current_main or args.select_official_release) and os.environ.get('GITHUB_EVENT_NAME')=='schedule')
+                scheduled=(args.select_current_main or args.select_official_release) and automatic_context())
             if args.select_official_release:
                 try:official_current(target)
                 except Exception:
                     shutil.rmtree(args.output);raise
             job_outputs(result,scoped=args.select_official_release)
+    refresh_status('verified')
     print(json.dumps(dict(status='fresh-health-produced',authorization=False,publicationReady=False,
         sourceRevision=result['sourceRevision'],originalProducer=result['originalProducer'],producer=result['producer']),sort_keys=True))
 
 
 def main():
     # Include receipt/producer selection in the existing whole-command deadline.
-    with native.operations.budget(2400):return run()
+    with native.operations.budget(2400):
+        try:
+            return run()
+        except RefreshDeferred as error:
+            refresh_status('deferred', str(error))
+        except ValueError:
+            # Shared inventory and receipt readers also fence live main. Check
+            # it again before recording a deferral instead of attesting stale data.
+            if not automatic_context() or native.api('git/ref/heads/main')['object']['sha'] == os.environ['GITHUB_SHA']:
+                raise
+            refresh_status('deferred', 'superseded-policy')
 
 
 if __name__=='__main__':

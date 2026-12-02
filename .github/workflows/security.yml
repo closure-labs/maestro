@@ -2,6 +2,10 @@
 name: Security maintenance
 
 on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] Protected main revalidates the exact successful CI attempt before recovering a deferred refresh.
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
   schedule:
     - cron: "41 8 * * *"
   workflow_dispatch:
@@ -52,14 +56,21 @@ permissions:
 
 concurrency:
   group: security-maintenance
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   native_refresh:
     name: Refresh exact native inventory without publication
-    if: github.repository == 'closure-labs/maestro' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.native_refresh == true && inputs.policy_only != true) || github.event_name == 'schedule')
+    if: >-
+      github.repository == 'closure-labs/maestro' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.native_refresh == true && inputs.policy_only != true) ||
+       github.event_name == 'schedule' ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == github.sha))
     outputs:
       verified_product: ${{ steps.refresh.outputs.verified_product }}
+      refresh_status: ${{ steps.refresh.outputs.refresh_status }}
+      defer_reason: ${{ steps.refresh.outputs.defer_reason }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -72,7 +83,7 @@ jobs:
       - name: Checkout protected scanner code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Set up Nix
         uses: $/.github/actions/setup-nix
@@ -82,7 +93,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NATIVE_OFFICIAL_RELEASE_TAG: ${{ inputs.native_official_tag }}
           NATIVE_OFFICIAL_PUBLICATION_REVISION: ${{ inputs.native_official_publication_revision }}
-          NATIVE_REFRESH_SELECT_CURRENT_MAIN: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
+          NATIVE_REFRESH_SELECT_CURRENT_MAIN: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_run') && 'true' || 'false' }}
+          NATIVE_REFRESH_CI_RUN: ${{ github.event.workflow_run.id }}
+          NATIVE_REFRESH_CI_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          NATIVE_REFRESH_STATUS_FILE: ${{ runner.temp }}/refresh-status.json
           NATIVE_RUN: ${{ inputs.native_run }}
           NATIVE_ATTEMPT: ${{ inputs.native_attempt }}
           NATIVE_REVISION: ${{ inputs.native_revision || github.sha }}
@@ -92,23 +106,35 @@ jobs:
           NATIVE_BOOT_ORIGIN_REVISION: ${{ inputs.native_boot_revision }}
         run: nix run --accept-flake-config .#devenv -- tasks run --mode single --option 'packages:pkgs!' '' ci:native:refresh
       - name: Attest fresh health linked to original immutable evidence
+        if: steps.refresh.outputs.refresh_status == 'verified'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: security-report/native-health.json
       - name: Retain fresh health without re-uploading original closure or inventories
+        if: steps.refresh.outputs.refresh_status == 'verified'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: maestro-native-health
           path: security-report
           if-no-files-found: error
           retention-days: 30
+      - name: Retain deferred refresh reason
+        if: steps.refresh.outputs.refresh_status == 'deferred'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maestro-native-refresh-deferred-main-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/refresh-status.json
+          if-no-files-found: error
+          retention-days: 7
 
   native_official_refresh:
     name: Refresh shipped native product once per invocation
     needs: native_refresh
     if: >-
       !cancelled() && github.repository == 'closure-labs/maestro' && github.ref == 'refs/heads/main' &&
-      github.event_name == 'schedule' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_run' &&
+       contains(fromJSON('["eligible","verified"]'), needs.native_refresh.outputs.refresh_status))) &&
+      needs.native_refresh.outputs.defer_reason != 'superseded-policy' &&
       contains(fromJSON('["success","failure"]'), needs.native_refresh.result)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -122,7 +148,7 @@ jobs:
       - name: Checkout protected scanner code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Set up Nix
         uses: $/.github/actions/setup-nix
@@ -131,25 +157,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NATIVE_REFRESH_SELECT_OFFICIAL: 'true'
+          NATIVE_REFRESH_STATUS_FILE: ${{ runner.temp }}/refresh-status.json
           NATIVE_REFRESH_REUSE_PRODUCT: ${{ needs.native_refresh.result == 'success' && needs.native_refresh.outputs.verified_product || '' }}
           NATIVE_POLICY_REVISION: ${{ github.sha }}
         run: nix run --accept-flake-config .#devenv -- tasks run --mode single --option 'packages:pkgs!' '' ci:native:refresh
       - name: Attest fresh official health linked to original immutable evidence
-        if: steps.refresh.outputs.reused != 'true'
+        if: steps.refresh.outputs.refresh_status == 'verified'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: security-report/native-health.json
       - name: Retain fresh official health without re-uploading original inventories
-        if: steps.refresh.outputs.reused != 'true'
+        if: steps.refresh.outputs.refresh_status == 'verified'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.refresh.outputs.health_artifact }}
           path: security-report
           if-no-files-found: error
           retention-days: 30
+      - name: Retain deferred shipped-product refresh reason
+        if: steps.refresh.outputs.refresh_status == 'deferred'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maestro-native-refresh-deferred-official-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/refresh-status.json
+          if-no-files-found: error
+          retention-days: 7
 
   policy:
     name: Detect GitHub security policy drift
+    if: github.event_name != 'workflow_run'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

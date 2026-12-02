@@ -11,6 +11,9 @@ correspond to published GitHub tags.
 
 ### Fixed
 
+- Pin both scheduled security refresh jobs to the same policy commit. Defer a
+  superseded refresh and retry after successful CI on current main.
+
 - Let the protected cache publisher repair a cache with no selected roots yet
   present, using the authenticated closure and a cold readback.
 
