@@ -44,6 +44,24 @@ jobs:
       contents: read
     uses: $/.github/workflows/repository-secret-scan.yml
 
+  preflight:
+    name: CI preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Nix
+        uses: $/.github/actions/setup-nix
+
+      - name: Lint workflows and shell scripts and run CI fixtures
+        run: nix run --accept-flake-config .#devenv -- tasks run --mode single --option 'packages:pkgs!' '' ci:preflight
+
   route:
     name: Plan CI
     runs-on: ubuntu-24.04
@@ -116,7 +134,7 @@ jobs:
 
   audit:
     name: Repository checks
-    needs: route
+    needs: [route, preflight]
     outputs:
       reference_sha256: ${{ steps.reference.outputs.manifest_sha256 }}
     runs-on: ubuntu-24.04
@@ -162,7 +180,7 @@ jobs:
 
   qualification:
     name: Build, scan and boot appliance
-    needs: route
+    needs: [route, preflight]
     if: fromJSON(needs.route.outputs.plan).qualification.required
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'merge_group' && 225 || 360 }}
@@ -589,6 +607,7 @@ jobs:
     if: ${{ !cancelled() }}
     needs:
       - incoming_secret_scan
+      - preflight
       - route
       - audit
       - qualification
@@ -619,6 +638,7 @@ jobs:
       - name: Enforce the conditional CI graph
         env:
           INCOMING_SECRET_RESULT: ${{ needs.incoming_secret_scan.result }}
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           VALIDATE_ONLY: ${{ inputs.validate_only || false }}
           FORCE_BUILD: ${{ (github.event_name == 'schedule' || inputs.force_artifact == true) && 'true' || 'false' }}
           FORCE_ARTIFACT: ${{ inputs.force_artifact || false }}

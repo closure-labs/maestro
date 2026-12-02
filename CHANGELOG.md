@@ -23,6 +23,10 @@ correspond to published GitHub tags.
 
 ### Changed
 
+- Run workflow lint, shell lint and CI fixtures alongside planning. Require
+  preflight to pass before starting the repository audit or appliance
+  qualification.
+
 - Run the independent public consumer check after completed stable-release
   publication and cache repairs for the shipped product.
 

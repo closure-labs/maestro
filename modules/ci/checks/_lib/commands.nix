@@ -16,6 +16,15 @@
 }: let
   inherit (common) mkCommand commonInputs spdxSchema boundedGh publicCacheWorker validatePlan classifyPaths;
 in {
+  preflight = pkgs.writeShellApplication {
+    name = "maestro-ci-preflight";
+    runtimeInputs = [ciNix];
+    text = ''
+      cd "''${MAESTRO_SYSTEM_ROOT:-$PWD}"
+      exec nix build --accept-flake-config --no-write-lock-file --no-link --print-build-logs \
+        .#checks.x86_64-linux.workflow-policy .#checks.x86_64-linux.shell-lint
+    '';
+  };
   flake-validation = mkCommand {
     name = "flake-validation";
     prefix = ''

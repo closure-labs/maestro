@@ -62,6 +62,7 @@
           python3 modules/ci/checks/_tests/audit-reuse.py
           python3 modules/ci/checks/_tests/runner-disk.py
           python3 modules/ci/checks/_tests/flake-validation.py
+          python3 modules/release/publication/_tests/release-graph.py
           ${lib.optionalString (lib.versionAtLeast pkgs.zizmor.version "1.29.0") "zizmor .github"}
           while IFS= read -r action; do
             case "$action" in
@@ -127,7 +128,7 @@
         } ''
           cd ${inputs.self}
           for task in \
-            ci:route ci:classify ci:retained-evidence ci:repository-audit ci:qualification:resolve \
+            ci:route ci:classify ci:retained-evidence ci:preflight ci:repository-audit ci:qualification:resolve \
             ci:qualification:assemble ci:qualification:boot-media ci:qualification:sign-check \
             ci:security:scan ci:security:inventory-preflight ci:security:latest ci:security:policy-drift ci:packer:validate \
             ci:publish ci:cache-validation ci:verdict automation:queue \

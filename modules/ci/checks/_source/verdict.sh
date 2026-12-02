@@ -27,6 +27,7 @@ case "${GITHUB_EVENT_NAME:-}" in
   pull_request|merge_group) test "${INCOMING_SECRET_RESULT:?}" = success ;;
 esac
 
+test "${PREFLIGHT_RESULT:?}" = success
 test "${ROUTE_RESULT:?}" = success
 test "${AUDIT_RESULT:?}" = success
 : "${CI_PLAN:?CI_PLAN must contain the route decision JSON output}"
