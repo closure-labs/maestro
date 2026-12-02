@@ -142,6 +142,7 @@ if count + 1 == int(os.environ['FAKE_NIX_FAIL_AT']):
         self.assertNotIn('if', preflight)
         self.assertNotIn('needs', jobs['route'])
         self.assertEqual(preflight['permissions'], {'contents': 'read'})
+        self.assertNotIn('secrets.', json.dumps(preflight))
         self.assertTrue(any(step.get('run', '').endswith(' ci:preflight') for step in preflight['steps']))
         self.assertEqual(set(jobs['qualification']['needs']), {'route', 'preflight'})
         self.assertIn('preflight', jobs['verdict']['needs'])

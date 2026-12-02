@@ -62,6 +62,7 @@
           python3 modules/ci/checks/_tests/audit-reuse.py
           python3 modules/ci/checks/_tests/runner-disk.py
           python3 modules/ci/checks/_tests/flake-validation.py
+          python3 modules/release/publication/_tests/release-graph.py
           ${lib.optionalString (lib.versionAtLeast pkgs.zizmor.version "1.29.0") "zizmor .github"}
           while IFS= read -r action; do
             case "$action" in
