@@ -82,7 +82,8 @@ class Scheduled(unittest.TestCase):
         with patch.dict(os.environ,env),patch.object(sys,'argv',argv),patch.object(refresh,'scheduled_official',return_value=product),patch.object(refresh,'module',side_effect=lookup),patch.object(refresh.native,'verified_inventory',side_effect=verified),patch.object(refresh,'refresh',side_effect=scan),patch.object(refresh,'official_current'),redirect_stdout(io.StringIO()):
             refresh.main();self.assertEqual(events,['stage','original-CI-and-boot','one-refresh'])
             output.rmdir();events.clear()
-            with patch.object(refresh,'official_current',side_effect=ValueError('latest release changed')),self.assertRaises(ValueError):refresh.main()
+            with patch.object(refresh,'official_current',side_effect=ValueError('latest release changed')), \
+                 patch.object(refresh.native,'api',return_value={'object':{'sha':P}}),self.assertRaises(ValueError):refresh.main()
             self.assertFalse(output.exists());self.assertEqual(events,['stage','original-CI-and-boot','one-refresh'])
 
     def test_job_outputs_are_bound_to_verified_producer_and_current_health_run(self):
@@ -118,7 +119,10 @@ class Scheduled(unittest.TestCase):
                     values={'github.event_name':'schedule','github.repository':'closure-labs/maestro','github.ref':'refs/heads/main',
                         'vars.MAESTRO_NATIVE_REFRESH_ENABLED':rolling,'vars.MAESTRO_NATIVE_RELEASE_ENABLED':release,
                         'inputs.policy_only':False,'inputs.native_refresh':False,'inputs.native_official_tag':'',
-                        'inputs.native_official_publication_revision':'','needs.native_refresh.result':result}
+                        'inputs.native_official_publication_revision':'','needs.native_refresh.result':result,
+                        'needs.native_refresh.outputs.refresh_status':'','needs.native_refresh.outputs.defer_reason':'',
+                        'github.event.workflow_run.event':'','github.event.workflow_run.conclusion':'',
+                        'github.event.workflow_run.head_sha':'','github.sha':'fixture'}
                     def condition(name):
                         expression=' '.join(data['jobs'][name]['if'].split()).replace('!cancelled()','True')
                         expression=re.sub(r'(?:github|vars|inputs|needs)\.[A-Za-z_.]+',lambda m:repr(values[m.group()]),expression)
@@ -139,7 +143,9 @@ class Scheduled(unittest.TestCase):
         self.assertEqual(step['env']['NATIVE_REFRESH_SELECT_OFFICIAL'],'true')
         self.assertIn("needs.native_refresh.result == 'success'",step['env']['NATIVE_REFRESH_REUSE_PRODUCT'])
         for s in job['steps']:
-            if s.get('uses','').startswith(('actions/attest@','actions/upload-artifact@')):self.assertEqual(s['if'],"steps.refresh.outputs.reused != 'true'")
+            if s.get('uses','').startswith(('actions/attest@','actions/upload-artifact@')):
+                expected='deferred' if s.get('with',{}).get('name','').startswith('maestro-native-refresh-deferred-') else 'verified'
+                self.assertEqual(s['if'],f"steps.refresh.outputs.refresh_status == '{expected}'")
         self.assertNotIn('secrets.',json.dumps(job));self.assertNotIn('packages',job['permissions'])
 
 if __name__=='__main__':unittest.main()

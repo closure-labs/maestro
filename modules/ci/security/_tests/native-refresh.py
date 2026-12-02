@@ -192,6 +192,13 @@ class MainSelection(unittest.TestCase):
     def test_exact_current_main_producer_needs_no_ledger_or_latest_choice(self):
         self.assertEqual(self.select(),(7,2,self.sha))
         self.assertFalse(any('decisions' in p or 'artifacts' in p for p in self.paths))
+
+    def test_recovery_uses_only_the_ci_attempt_that_woke_it(self):
+        self.env.update(GITHUB_EVENT_NAME='workflow_run', NATIVE_REFRESH_CI_RUN='7', NATIVE_REFRESH_CI_ATTEMPT='2')
+        self.rows=[self.run,dict(self.run,id=9)]
+        self.assertEqual(self.select(),(7,2,self.sha))
+        self.env['NATIVE_REFRESH_CI_ATTEMPT']='1'
+        with self.assertRaises(ValueError):self.select()
     def test_missing_ambiguous_old_or_untrusted_producer_does_not_fall_back(self):
         original=self.run.copy()
         for rows in ([],[None],[original,original], [dict(original,head_sha='b'*40)],
@@ -223,6 +230,39 @@ class MainSelection(unittest.TestCase):
             self.env[key]=previous
         self.changed=True
         with self.assertRaises(ValueError):self.select()
+
+    def test_recovery_only_reopens_unresolved_recent_automatic_deferrals(self):
+        now=dt.datetime.now(dt.timezone.utc)
+        base=dict(id=20,event='schedule',status='completed',conclusion='success',head_branch='main',run_attempt=1,
+                  workflow_id=9,path=refresh.SECURITY_WORKFLOW,created_at=now.isoformat(),
+                  repository=self.run['repository'],head_repository=self.run['repository'])
+        runs=[base]
+        names={20:['maestro-native-refresh-deferred-official-1']}
+        def api(path):
+            if '/workflows/' in path:
+                return dict(workflow_runs=runs) if '/runs?' in path else dict(id=9,path=refresh.SECURITY_WORKFLOW)
+            run=int(path.split('/')[2]); artifacts=[dict(name=n,expired=False) for n in names[run]]
+            return dict(artifacts=artifacts,total_count=len(artifacts))
+        with patch.dict(os.environ,dict(GITHUB_RUN_ID='23')):
+            self.assertTrue(refresh.recovery_needed(api,now))
+            names[21]=[]
+            runs.insert(0,dict(base,id=21,event='workflow_run'))
+            self.assertTrue(refresh.recovery_needed(api,now))
+            names[21]=['maestro-native-health']
+            self.assertFalse(refresh.recovery_needed(api,now))
+            names[21].append('maestro-native-refresh-deferred-official-1')
+            self.assertTrue(refresh.recovery_needed(api,now))
+            self.assertFalse(refresh.recovery_needed(api,now+dt.timedelta(hours=25)))
+
+    def test_superseded_policy_records_deferral_without_verified_health(self):
+        with patch.dict(os.environ,self.env),patch.object(refresh,'run',side_effect=ValueError), \
+             patch.object(refresh.native,'api',return_value=dict(object=dict(sha='b'*40))), \
+             patch.object(refresh,'refresh_status') as status:
+            refresh.main()
+            status.assert_called_once_with('deferred','superseded-policy')
+        with patch.dict(os.environ,self.env),patch.object(refresh,'run',side_effect=ValueError), \
+             patch.object(refresh.native,'api',return_value=dict(object=dict(sha=self.sha))),self.assertRaises(ValueError):
+            refresh.main()
 
 
 if __name__=='__main__':unittest.main()

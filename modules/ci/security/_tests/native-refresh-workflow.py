@@ -48,9 +48,12 @@ class RefreshWorkflow(unittest.TestCase):
         self.assertEqual(set(data['jobs']),{'native_refresh','native_official_refresh','policy'})
         self.assertNotIn('MAESTRO_NATIVE_REFRESH_ENABLED',json.dumps(data))
         step=next(s for s in job['steps'] if 'run' in s)
-        self.assertEqual(step['env']['NATIVE_REFRESH_SELECT_CURRENT_MAIN'],"${{ github.event_name == 'schedule' && 'true' || 'false' }}")
+        self.assertIn("github.event_name == 'schedule' || github.event_name == 'workflow_run'",step['env']['NATIVE_REFRESH_SELECT_CURRENT_MAIN'])
         self.assertNotIn('MAESTRO_NATIVE_REFRESH_ENABLED =',(ROOT/'secretspec.toml').read_text())
         self.assertEqual(len(data['on']['schedule']),1)
+        for name in ('native_refresh','native_official_refresh'):
+            checkout=next(step for step in data['jobs'][name]['steps'] if step.get('uses','').startswith('actions/checkout@'))
+            self.assertEqual(checkout['with']['ref'],'${{ github.sha }}')
 
     def test_schedule_routes_one_rolling_refresh_and_retains_official_product_coverage(self):
         data=workflow('security.yml')
@@ -62,10 +65,12 @@ class RefreshWorkflow(unittest.TestCase):
             ('workflow_dispatch','true',True,True,(False,False))]:
             values={'github.event_name':event,'github.repository':'closure-labs/maestro',
                 'github.ref':'refs/heads/main','vars.MAESTRO_NATIVE_REFRESH_ENABLED':enabled,
+                'github.event.workflow_run.event':'','github.event.workflow_run.conclusion':'',
+                'github.event.workflow_run.head_sha':'','github.sha':'fixture',
                 'inputs.native_refresh':native_input,'inputs.policy_only':policy_input,'vars.MAESTRO_NATIVE_RELEASE_ENABLED':'false',
                 'inputs.native_official_tag':'','inputs.native_official_publication_revision':''}
             def condition(name):
-                expression=data['jobs'][name]['if']
+                expression=' '.join(data['jobs'][name]['if'].split())
                 expression=re.sub(r'(?:github|vars|inputs)\.[A-Za-z_.]+',lambda m:repr(values[m.group()]),expression)
                 expression=expression.replace('&&',' and ').replace('||',' or ').replace('true','True').replace('false','False')
                 return eval(expression,{'__builtins__':{}})

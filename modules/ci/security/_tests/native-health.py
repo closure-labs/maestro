@@ -134,9 +134,13 @@ class NativeHealth(unittest.TestCase):
     def test_failed_fork_wrong_attempt_or_workflow_producer_rejects(self):
         for patch_value in ({'conclusion':'failure'},{'run_attempt':2},{'path':'.github/workflows/ci.yml'},
                             {'head_sha':'b'*40},{'head_repository':{'full_name':'attacker/maestro'}},
-                            {'event':'workflow_run'},{'event':'pull_request'}):
+                            {'event':'pull_request'}):
             self.runPatch=patch_value
             with self.subTest(patch_value=patch_value),self.assertRaises(ValueError):self.verify()
+
+    def test_successful_pinned_recovery_health_is_verifiable(self):
+        self.runPatch={'event':'workflow_run'}
+        self.assertFalse(self.verify()['inventoryOnly'])
 
     def test_changed_original_proof_or_fresh_raw_finding_bytes_reject(self):
         path=self.case.case.bundle/'ci-result.json';old=path.read_bytes();path.write_bytes(b'{}')
