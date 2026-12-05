@@ -11,9 +11,7 @@ in
     name = "devenv";
     runtimeInputs = [pkgs.coreutils];
     text = ''
-      for patch in ${lib.escapeShellArgs (map (patch: "${patch}") sourcePatches)}; do
-        test -r "$patch"
-      done
+      ${lib.concatMapStringsSep "\n" (patch: "test -r ${lib.escapeShellArg "${patch}"}") sourcePatches}
       exec ${lib.getExe devenv} "$@"
     '';
   }
