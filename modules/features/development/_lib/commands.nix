@@ -56,8 +56,16 @@ in {
   };
   open-update-pr = mkCommand {
     name = "open-update-pr";
+    prefix = ''
+      export MAESTRO_UPDATE_PR_POLICY=${../../../ci/authority/_source/ci-admission-policy.json}
+    '';
     runtimeInputs = commonInputs;
     source = ../_source/open-update-pr.sh;
+  };
+  prepare-xo-intake = mkCommand {
+    name = "prepare-xo-intake";
+    runtimeInputs = commonInputs ++ [pkgs.gnutar pkgs.diffutils commands.decision-handoff-fetch];
+    source = ../_source/prepare-xo-intake.sh;
   };
   trusted-update = mkCommand {
     name = "trusted-update";

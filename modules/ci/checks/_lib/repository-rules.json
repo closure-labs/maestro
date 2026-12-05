@@ -164,8 +164,14 @@
   {
     "kind": "contains",
     "path": ".github/workflows/update-flake-lock.yml",
+    "needle": "GH_TOKEN: ${{ steps.decider.outputs.token }}",
+    "message": "Flake input refresh must use the repository-scoped Decider App token"
+  },
+  {
+    "kind": "excludes",
+    "path": ".github/workflows/update-flake-lock.yml",
     "needle": "GH_TOKEN: ${{ github.token }}",
-    "message": "Flake input refresh must use the repository-scoped GitHub token"
+    "message": "Flake input refresh pull requests must not use the default GitHub Actions bot token"
   },
   {
     "kind": "excludes",

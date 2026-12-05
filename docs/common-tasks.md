@@ -76,9 +76,10 @@ maestro.xo.storage = {
 The privileged storage helper permits the protocols enabled here and validates
 their mount paths.
 
-## Queue a rebuild for next boot
+## Stage a generation for next boot
 
-In `maestro-menu`, choose **Queue rebuild for next boot**. The request is consumed
-once during the next boot.
+After an input update in `maestro-menu`, choose **Build and stage a generation for next boot**.
+Maestro builds the generation immediately and selects it in the bootloader. You
+can still choose a previous generation from the boot menu for recovery.
 
 [Back to documentation](index.md)

@@ -9,5 +9,8 @@ in {
     "automation:validate-locks".exec = runFlakePackage "maestro-ci-lock-validate" "";
     "automation:open-lock-update-pr".exec =
       runFlakePackage "maestro-ci-open-update-pr" "flake.lock devenv.lock";
+    "automation:prepare-xo-intake".exec = runFlakePackage "maestro-ci-prepare-xo-intake" "";
+    "automation:open-xo-intake-pr".exec =
+      runFlakePackage "maestro-ci-open-update-pr" ".tack/pins.lock.json modules/ci/security/_source/xo-handoff.json";
   };
 }

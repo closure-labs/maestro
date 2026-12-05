@@ -60,8 +60,9 @@ signing keys are declared directly in `flake.nix`.
 The GitHub artifact is deliberately resolved by the flake app's runtime helper,
 not declared as a flake input or pinned in `flake.lock`. It may briefly lag the
 checkout while a newer `main` workflow is still running. Set
-`INSTALLER_SOURCE=build` for an exact build of the current checkout, or
-`INSTALLER_ISO=/path/to/image.iso` to deploy a specific image.
+`INSTALLER_SOURCE=build` to build locally from the same published revision the
+guest will install. Set `INSTALLER_ISO=/path/to/image.iso` to select the image
+independently of the appliance source revision.
 
 ## What the build does
 
@@ -84,9 +85,10 @@ checkout while a newer `main` workflow is still running. Set
    fixed four-minute startup grace period only on the installed system's first
    boot; the second verification retries its endpoint immediately.
 5. The final provisioner restores key-only SSH, commits generated host policy,
-   removes obsolete Nix generations and store paths with `nh clean all`, clears
-   cloud-init and machine identity, removes SSH host keys, and lets the
-   XenServer plugin mark the VM as a native template.
+   removes obsolete Nix generations and store paths with `nh clean all`, and
+   removes build-time cloud-init state, machine identity, SSH host keys, and
+   the XO auto-generated HTTPS identity. The XenServer plugin marks the VM as
+   a native template.
 
 The installer is the only component that creates or formats partitions. The
 installed appliance continues to use `host/hardware-configuration.nix` as its
@@ -105,6 +107,13 @@ sudo /home/maestro/maestro/modules/features/xcp-ng/template/_source/scripts/veri
 
 The check requires a NoCloud datasource, new machine and SSH identities,
 key-only SSH, healthy Redis/XO services, and a responding HTTPS endpoint.
+For automatic TLS, run it on two fresh clones of the same template and verify
+that their reported XO TLS public-key SHA-256 values differ. Rotate the
+automatically generated HTTPS keys on clones from templates sealed before
+Maestro cleared them. Operator-managed certificates remain under the
+operator's control. Sealing a revision with automatic TLS requires the
+generation's TLS cleanup helper. If selected media installs an older revision
+without that helper, qualify or build fresh media before retrying.
 
 The installer and template use key-only SSH throughout. Each build creates a
 private Ed25519 key in a protected temporary directory on the builder. Packer
@@ -117,7 +126,9 @@ SSH access.
 GitHub-backed builds require signed qualification state v5 and the complete
 verified installer inventory from successful protected-main CI. Unsigned or
 older state requires fresh qualification; there is no silent local fallback.
-Packer installs the selected state's exact commit. Local/build media remain
-explicit choices and resolve `REPO_BRANCH` once, or accept `REPO_REVISION`.
-Direct `install-maestro` calls require `--revision SHA`; Packer supplies this
-and the optional `--bootstrap-key FILE` automatically.
+Packer installs the selected state's exact commit. With `INSTALLER_SOURCE=build`,
+the checkout must be clean. Its HEAD must match the remote branch tip, or an
+explicit full `REPO_REVISION` that the remote can serve. With
+`INSTALLER_ISO`, the install revision defaults to the remote branch tip and an
+explicit `REPO_REVISION` still takes precedence. Direct `install-maestro`
+calls require `--revision SHA`. Packer also supplies `--bootstrap-key FILE`.

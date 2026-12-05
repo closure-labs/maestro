@@ -377,6 +377,11 @@ run_apply_config() {
     run_cmd=(maestro_run_nh "${rebuild_cmd[@]}")
   fi
 
+  if [ "$record_action" = boot ] && [ "$dry_run" -eq 0 ] \
+    && [ -e /var/lib/maestro/rebuild-on-boot.env ]; then
+    maestro_run_as_root rm -f -- /var/lib/maestro/rebuild-on-boot.env || return
+  fi
+
   printf 'Running:'
   printf ' %q' "${run_cmd[@]}"
   printf '\n'

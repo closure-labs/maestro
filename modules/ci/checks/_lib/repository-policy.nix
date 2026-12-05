@@ -109,11 +109,23 @@
     workflowFiles;
 
   version = lib.removeSuffix "\n" (read "VERSION");
+  xoPin = (builtins.fromJSON (read ".tack/pins.lock.json")).xo-nixpkg;
+  xoHandoff = builtins.fromJSON (read "modules/ci/security/_source/xo-handoff.json");
   rules =
     [
       {
         ok = builtins.match "[0-9]+\\.[0-9]+\\.[0-9]+(-dev\\.[0-9]+)?" version != null;
         message = "VERSION must be a stable or development semantic version";
+      }
+      {
+        ok =
+          xoHandoff.mode
+          != "official"
+          || (xoPin.type
+            == "github"
+            && xoHandoff.repository == "${xoPin.owner}/${xoPin.repo}"
+            && xoHandoff.revision == xoPin.rev);
+        message = "Update the official XO handoff and Tack pin to the same upstream revision";
       }
     ]
     ++ staticRules

@@ -770,7 +770,7 @@ impl App {
         if self.snapshot.rebuild_queued {
             alerts.push(AlertItem {
                 severity: Severity::Info,
-                message: "A rebuild has been queued for the next boot.".to_string(),
+                message: "A generation is staged for the next boot.".to_string(),
                 action_label: Some("Maintenance"),
             });
         }
@@ -2075,7 +2075,7 @@ fn repo_status(snapshot: &Snapshot) -> (String, Color) {
 
 fn apply_status(snapshot: &Snapshot) -> (String, Color) {
     if snapshot.rebuild_queued {
-        ("queued for reboot".to_string(), COLOR_INFO)
+        ("staged for reboot".to_string(), COLOR_INFO)
     } else {
         match &snapshot.last_apply {
             Some(last_apply)
@@ -3009,7 +3009,7 @@ fn render_updates(frame: &mut Frame, area: Rect, app: &App) {
     let status = Paragraph::new(vec![
         key_value_line("Input status", &inputs_text, inputs_color),
         key_value_line(
-            "Queued on boot",
+            "Staged for next boot",
             if app.snapshot.rebuild_queued {
                 "yes"
             } else {
@@ -3052,7 +3052,7 @@ fn render_updates(frame: &mut Frame, area: Rect, app: &App) {
         Line::from(""),
         Line::from("Each update commits its lock file."),
         Line::from(
-            "After a lock change, the backend asks whether to rebuild now or on the next boot.",
+            "After a lock change, choose whether to switch now or build and stage a generation for the next boot.",
         ),
     ])
     .wrap(Wrap { trim: true });
@@ -3210,7 +3210,7 @@ fn render_maintenance_detail_page(
     let state = Paragraph::new(vec![
         key_value_line("Host", &app.snapshot.hostname, COLOR_FG_MAIN),
         key_value_line(
-            "Queued on boot",
+            "Staged for next boot",
             if app.snapshot.rebuild_queued {
                 "yes"
             } else {

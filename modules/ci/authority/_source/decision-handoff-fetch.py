@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Fetch an immutable upstream XO handoff bound to the exact appliance input."""
-import json
+import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -217,12 +218,17 @@ def materialize():
     common.require(policy.get('repository') == 'closure-labs/xo-nixpkg' and policy.get('revision') == revision
                    and policy.get('channel') == profile and policy.get('storePath') == identity['storePath']
                    and policy.get('narHash') == identity['narHash'], 'Handoff policy differs from locked actual runtime XO package')
+    common.emit(verify_upstream(policy, live_policy))
+
+
+def verify_upstream(policy, live_policy):
     upstream_token = os.environ.get('XO_AUTHORITY_TOKEN')
     common.require(isinstance(upstream_token, str) and upstream_token.strip(),
                    'Repository-scoped XO_AUTHORITY_TOKEN is required for live upstream authority')
     # All Maestro metadata checks are complete. Only this helper process and
     # its upstream gh children receive the separately scoped read credential.
     os.environ['GH_TOKEN'] = upstream_token
+    profile = policy['channel']
     upstream = {'repository': 'closure-labs/xo-nixpkg'}
     main = common.main_revision(upstream)
     upstream_policy = document_at(github_api, upstream['repository'], 'ci/decision-policy.json', main)
@@ -241,16 +247,34 @@ def materialize():
             (fetched/name).write_bytes(data)
         command = [sys.executable, str(Path(common.__file__).with_name('handoff.py')), '--config', str(config_path),
                    '--handoff', str(fetched / ('handoff-' + profile + '.json')), '--directory', str(fetched),
-                   '--expected-revision', revision, '--expected-channel', profile,
-                   '--expected-store-path', identity['storePath'], '--expected-nar-hash', identity['narHash']]
-        result = json.loads(common.command(command, timeout=900))
-    common.emit(result)
+                   '--expected-revision', policy['revision'], '--expected-channel', profile,
+                   '--expected-store-path', policy['storePath'], '--expected-nar-hash', policy['narHash']]
+        return json.loads(common.command(command, timeout=900))
 
 
-def main():
+def verify_intake(lock, store_path, reference, digest):
+    policy = {
+        'schema': 1,
+        'mode': 'official',
+        'repository': 'closure-labs/xo-nixpkg',
+        'revision': locked_revision(Path.cwd(), load_json(lock)),
+        'channel': 'xo-latest',
+        **public_output(store_path),
+        'packet': {'reference': reference, 'sha256': digest},
+    }
+    verify_upstream(policy, policy)
+    common.emit(policy)
+
+
+def main(argv=()):
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--verify-intake', nargs=4, metavar=('TACK_LOCK', 'STORE_PATH', 'PACKET', 'SHA256'))
+    args = cli.parse_args(argv)
     with operations.budget(900):
+        if args.verify_intake:
+            return verify_intake(*args.verify_intake)
         return materialize()
 
 
 if __name__ == '__main__':
-    sys.exit(common.run(main))
+    sys.exit(common.run(lambda: main(sys.argv[1:])))

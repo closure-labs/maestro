@@ -246,6 +246,15 @@ appliance admission. Upstream approval cannot accept downstream exposure.
 Custom packages require explicit `custom` policy and complete local inventory;
 they never claim official upstream provenance.
 
+To advance the official XO pin, run **Import an admitted XO release** on
+protected `main`. Supply the newest `xo-nixpkg` project release tag, the immutable
+published handoff OCI reference, and its descriptor SHA-256. The workflow
+resolves the tag through Tack, verifies the selected XO output against the
+upstream handoff and live admission, and opens a Decider PR containing the
+paired pin and handoff. Review the resulting appliance with normal CI and
+publication checks. If upstream observations have expired, obtain the refreshed
+handoff for the same product from xo-nixpkg before rerunning intake.
+
 Historical recovery keeps the candidate-source packet as the immutable upstream
 product identity. A current protected `xo-handoff.json` may select a refreshed
 packet only for the identical repository, revision, channel, store path and NAR

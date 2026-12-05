@@ -64,21 +64,13 @@ load_apply_state() {
   fi
 }
 
-load_rebuild_queue() {
+load_boot_generation_state() {
   rebuild_queued=false
-  rebuild_queued_at=""
-  rebuild_queued_hostname=""
-
-  rebuild_queue_file="$(maestro_rebuild_queue_file)"
-  if [ -f "$rebuild_queue_file" ]; then
+  local current_system next_system
+  current_system="$(readlink -e "${MAESTRO_CURRENT_SYSTEM:-/run/current-system}" || true)"
+  next_system="$(readlink -e "${MAESTRO_SYSTEM_PROFILE:-/nix/var/nix/profiles/system}" || true)"
+  if [ -n "$current_system" ] && [ -n "$next_system" ] && [ "$current_system" != "$next_system" ]; then
     rebuild_queued=true
-    # shellcheck source=/dev/null
-    . "$rebuild_queue_file"
-    # These values are emitted after all state-loading functions run.
-    # shellcheck disable=SC2034
-    rebuild_queued_at="${scheduled_at:-}"
-    # shellcheck disable=SC2034
-    rebuild_queued_hostname="${target:-${hostname:-}}"
   fi
 }
 
@@ -176,7 +168,7 @@ mapfile -t user_packages < <(maestro_tui_extra_user_packages)
 mapfile -t services < <(maestro_tui_enabled_services)
 load_apply_state
 load_upstream_state
-load_rebuild_queue
+load_boot_generation_state
 load_memory_state
 load_storage_state
 load_network_state
@@ -189,7 +181,7 @@ rebuild_needed=true
 if [ "$dirty_count" -eq 0 ] \
   && [ "$last_apply_present" -eq 1 ] \
   && [ "$last_apply_result" = "success" ] \
-  && [ "$last_apply_action" = "switch" ] \
+  && { [ "$last_apply_action" = switch ] || [ "$last_apply_action" = boot ]; } \
   && [ "$last_apply_head" = "$current_head" ]
 then
   rebuild_needed=false

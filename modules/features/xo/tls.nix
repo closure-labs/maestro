@@ -19,6 +19,7 @@
               export MAESTRO_XO_TLS_CERT=${lib.escapeShellArg cfg.tls.cert}
               export MAESTRO_XO_TLS_KEY=${lib.escapeShellArg cfg.tls.key}
               export MAESTRO_XO_TLS_DIR=${lib.escapeShellArg cfg.tls.dir}
+              export MAESTRO_XO_TLS_STATE=/var/lib/maestro/xo-autocert/generated.sha256
               export MAESTRO_XO_HOSTNAME=${lib.escapeShellArg config.networking.hostName}
               export MAESTRO_XO_HTTP_HOST=${lib.escapeShellArg cfg.httpHost}
               export MAESTRO_XO_USER=${lib.escapeShellArg cfg.user}
@@ -26,8 +27,12 @@
               ${builtins.readFile ./_source/autocert.sh}
             '';
           };
+          resetGeneratedCertificate = pkgs.writeShellScript "maestro-reset-generated-xo-tls" ''
+            exec ${lib.getExe generateCertificate} --seal
+          '';
         in {
           config = lib.mkIf enabled {
+            environment.etc."maestro/reset-generated-xo-tls".source = resetGeneratedCertificate;
             systemd.tmpfiles.rules = [
               "d ${cfg.tls.dir} 0755 root root - -"
             ];
@@ -42,6 +47,8 @@
               serviceConfig = {
                 Type = "oneshot";
                 RemainAfterExit = true;
+                StateDirectory = "maestro/xo-autocert";
+                StateDirectoryMode = "0700";
                 ExecStart = lib.getExe generateCertificate;
                 User = "root";
                 Group = "root";

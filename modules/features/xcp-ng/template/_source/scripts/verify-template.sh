@@ -86,6 +86,10 @@ systemctl is-enabled --quiet \
 
 test -d /home/maestro/maestro/.git
 test -s /home/maestro/maestro/host/hardware-configuration.nix
+test -d /sys/firmware/efi
+root_device=$(findmnt --noheadings --output SOURCE --mountpoint /)
+efi_device=$(findmnt --noheadings --output SOURCE --mountpoint /boot)
+[[ -b "$root_device" && -b "$efi_device" && "$root_device" != "$efi_device" ]]
 grep -Fq 'networking.hostName = "maestro";' \
   /home/maestro/maestro/host/settings.nix
 grep -Fq 'authorizedKeys.keys = lib.mkAfter' \
@@ -129,4 +133,9 @@ while ! curl \
 done
 ss -lnt | grep -Eq '[:.]443[[:space:]]'
 
+printf 'Maestro installed boot: revision=%s boot_id=%s nixos_version=%s generation=%s root=%s esp=%s\n' \
+  "$(git -C /home/maestro/maestro rev-parse --verify HEAD)" \
+  "$(</proc/sys/kernel/random/boot_id)" \
+  "$(</run/current-system/nixos-version)" \
+  "$(readlink -f /run/current-system)" "$root_device" "$efi_device"
 printf 'Maestro template verification passed.\n'
