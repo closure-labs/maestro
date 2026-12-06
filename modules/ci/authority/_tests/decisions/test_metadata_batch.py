@@ -200,7 +200,7 @@ class MetadataBatch(unittest.TestCase):
                 directory = Path(temp)
                 product = directory / 'product.json'
                 product.write_text(json.dumps(self.product))
-                stub = directory / 'inspect.py'
+                stub = directory / 'destination_inspector_fixture.py'
                 stub.write_text('import destinations\n'
                     'destinations.cache = lambda *a, **k: {"schema":1,"destination":"cache","status":"partial","expected":{},"observed":{}}\n'
                     'destinations.main()\n')
