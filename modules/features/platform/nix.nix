@@ -22,13 +22,15 @@
               # Match Nixpkgs' Nix dependency selection for scoped IPv6 URLs.
               # https://github.com/NixOS/nix/issues/16180
               pkgs = pkgs.extend (_: prev: {boost = prev.boost189;});
-            }).overrideScope (_: _: {
+            }).overrideScope (_: prev: {
               # The Nixpkgs Cargo hook requires system zstd. Retain
               # Determinate's Wasmtime source and evaluator-specific patch.
               wasmtime = (pkgs.callPackage "${determinateSource}/packaging/wasmtime.nix" {}).overrideAttrs (old: {
                 nativeBuildInputs = (old.nativeBuildInputs or []) ++ [pkgs.pkg-config];
                 buildInputs = (old.buildInputs or []) ++ [pkgs.zstd];
               });
+              # Keep Meson's output separate from libstore's build/ sources.
+              nix-store = prev.nix-store.overrideAttrs (_: {mesonBuildDir = "meson-build";});
             });
           patchedDeterminateNix = determinateComponents.nix-everything;
           determinateNix = pkgs.symlinkJoin {
