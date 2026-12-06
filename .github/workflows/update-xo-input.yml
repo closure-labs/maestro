@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Import an admitted XO release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Expected newest xo-nixpkg project release tag
+        required: true
+        type: string
+      handoff_reference:
+        description: Immutable upstream OCI handoff reference
+        required: true
+        type: string
+      handoff_sha256:
+        description: Upstream handoff descriptor SHA-256
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: update-xo-input
+  cancel-in-progress: false
+
+jobs:
+  intake:
+    if: github.repository == 'closure-labs/maestro' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-nix
+
+      - name: Mint a read token for upstream XO authority
+        id: upstream
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.DECIDER_CLIENT }}
+          private-key: ${{ secrets.DECIDER_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: xo-nixpkg
+          permission-actions: read
+          permission-administration: read
+          permission-contents: read
+          permission-members: read
+          permission-pull-requests: read
+
+      - name: Resolve and verify the matching XO pin and handoff
+        env:
+          XO_RELEASE_TAG: ${{ inputs.release_tag }}
+          XO_HANDOFF_REFERENCE: ${{ inputs.handoff_reference }}
+          XO_HANDOFF_SHA256: ${{ inputs.handoff_sha256 }}
+          XO_AUTHORITY_TOKEN: ${{ steps.upstream.outputs.token }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: nix run --accept-flake-config .#devenv -- tasks run --mode single --option 'packages:pkgs!' '' automation:prepare-xo-intake
+
+      - name: Mint a write token for the Maestro intake pull request
+        id: decider
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.DECIDER_CLIENT }}
+          private-key: ${{ secrets.DECIDER_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open the XO intake pull request
+        env:
+          GH_TOKEN: ${{ steps.decider.outputs.token }}
+          UPDATE_BRANCH: automation/xo-release-intake
+          UPDATE_TITLE: "xo: import ${{ inputs.release_tag }}"
+          UPDATE_BODY: |
+            Advance the Tack pin with its verified upstream XO handoff.
+
+            Required Maestro appliance qualification and independent review still apply.
+        run: nix run --accept-flake-config .#devenv -- tasks run --mode single --option 'packages:pkgs!' '' automation:open-xo-intake-pr

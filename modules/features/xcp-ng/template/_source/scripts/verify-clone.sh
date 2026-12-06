@@ -57,4 +57,11 @@ systemctl is-active --quiet \
 test "$(redis-cli -s /run/redis-xo/redis.sock --raw PING)" = PONG
 curl --fail --silent --show-error --insecure https://127.0.0.1/ >/dev/null
 
+xo_tls_key_sha256=$(
+  openssl s_client -connect 127.0.0.1:443 </dev/null 2>/dev/null |
+    openssl x509 -pubkey -noout |
+    openssl pkey -pubin -outform DER |
+    sha256sum
+)
+printf 'XO TLS public-key SHA-256 %s\n' "${xo_tls_key_sha256%% *}"
 printf 'Maestro NoCloud clone verification passed.\n'

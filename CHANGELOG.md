@@ -11,6 +11,9 @@ correspond to published GitHub tags.
 
 ### Fixed
 
+- Generate the operator management CIDR policy during installation and clear
+  generated XO TLS keys when sealing templates so clones receive distinct keys.
+
 - Pin both scheduled security refresh jobs to the same policy commit. Defer a
   superseded refresh and retry after successful CI on current main.
 
@@ -22,6 +25,13 @@ correspond to published GitHub tags.
   checks and enqueues the exact approved head.
 
 ### Changed
+
+- Use NixOS and Home Manager 26.11. Fresh installations start at state version
+  26.11, and bootstrap preserves the compatibility settings of existing guests.
+- Build deferred updates before reboot and stage a specific boot generation.
+  Bind local template media and installed source to the same published commit.
+- Propose verified XO pin and handoff updates together through the Decider App.
+  Weekly Nix and devenv lock PRs use the same verified App identity.
 
 - Run workflow lint, shell lint and CI fixtures alongside planning. Require
   preflight to pass before starting the repository audit or appliance

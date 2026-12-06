@@ -48,6 +48,12 @@ canonical_module=
 
 nixos-rebuild --accept-flake-config switch --flake "path:$repo#maestro"
 
+reset_xo_tls=/run/current-system/etc/maestro/reset-generated-xo-tls
+if [[ ! -x "$reset_xo_tls" ]] && [[ $(systemctl show -p LoadState --value xo-autocert.service) != not-found ]]; then
+  printf 'This installer revision cannot safely remove its generated XO TLS identity. Use media with current TLS sealing support.\n' >&2
+  exit 1
+fi
+
 sshd -t -f /etc/ssh/sshd_config
 assert_sshd_directive /etc/ssh/sshd_config PasswordAuthentication no
 assert_sshd_directive /etc/ssh/sshd_config PermitRootLogin no
@@ -81,6 +87,11 @@ maestro_write_apply_state success switch "$current_head" 1 0
 chown -R maestro:users "$repo"
 
 nh clean all
+
+if [[ -x "$reset_xo_tls" ]]; then
+  systemctl stop xo-server.service
+  "$reset_xo_tls"
+fi
 
 cloud-init clean --logs --machine-id --seed
 rm -f -- /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub

@@ -24,14 +24,14 @@
 
         boot.loader.systemd-boot.configurationLimit = 10;
 
-        services.journald.extraConfig = ''
-          Storage=persistent
-          SystemMaxUse=1G
-          SystemMaxFileSize=100M
-          MaxRetentionSec=30d
-          ForwardToConsole=no
-          Compress=yes
-        '';
+        services.journald.settings.Journal = {
+          Storage = "persistent";
+          SystemMaxUse = "1G";
+          SystemMaxFileSize = "100M";
+          MaxRetentionSec = "30d";
+          ForwardToConsole = false;
+          Compress = true;
+        };
 
         # A system switch must not bounce the system message bus underneath the
         # activation transaction.

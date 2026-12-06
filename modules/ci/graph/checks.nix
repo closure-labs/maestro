@@ -40,11 +40,11 @@
           });
       in
         assert !(unsupportedInstaller {
-          systemd.enable = false;
+          enable = false;
           prepend = [];
         }).success;
         assert !(unsupportedInstaller {
-          systemd.enable = true;
+          enable = true;
           prepend = ["unattributed-archive"];
         }).success;
         assert lib.assertMsg

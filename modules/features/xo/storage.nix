@@ -73,7 +73,10 @@
           config = lib.mkIf enabled {
             maestro.xo.internal.sudoWrapper = commandWrapper;
 
-            programs.fuse.userAllowOther = true;
+            programs.fuse = lib.mkIf storage.enableVHD {
+              enable = true;
+              userAllowOther = true;
+            };
             boot.kernelModules =
               ["fuse"]
               ++ lib.optionals storage.enableNFS [

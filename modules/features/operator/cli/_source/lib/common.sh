@@ -296,10 +296,6 @@ maestro_legacy_apply_state_file() {
   printf '%s/apply-state.env\n' "$(maestro_state_dir)"
 }
 
-maestro_rebuild_queue_file() {
-  printf '%s\n' "${MAESTRO_REBUILD_QUEUE_FILE:-$(maestro_shared_state_dir)/rebuild-on-boot.env}"
-}
-
 maestro_install_state_file() {
   local source="$1"
   local destination="$2"
@@ -328,19 +324,6 @@ maestro_write_apply_state() {
     printf 'last_apply_timestamp=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   } > "$temporary"
   maestro_install_state_file "$temporary" "$(maestro_apply_state_file)"
-  rm -f "$temporary"
-}
-
-maestro_schedule_rebuild_on_boot() {
-  local repo_root="${1:-$MAESTRO_SYSTEM_ROOT}"
-  local queue temporary
-  queue="$(maestro_rebuild_queue_file)"
-  temporary="$(mktemp)"
-  {
-    printf 'repo_root=%q\n' "$repo_root"
-    printf 'scheduled_at=%q\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  } > "$temporary"
-  maestro_install_state_file "$temporary" "$queue"
   rm -f "$temporary"
 }
 
@@ -503,9 +486,9 @@ maestro_write_host_settings() {
     printf '  time.timeZone = %s;\n' "$(maestro_nix_quote "$timezone")"
     printf '  system.stateVersion = %s;\n\n' "$(maestro_nix_quote "$state_version")"
     printf '  boot.loader.systemd-boot.enable = true;\n'
-    printf '  boot.loader.efi.canTouchEfiVariables = true;\n'
-    printf '  networking.firewall.allowedTCPPorts = [80 443];\n\n'
+    printf '  boot.loader.efi.canTouchEfiVariables = true;\n\n'
     printf '  maestro.operator = {\n'
+    printf '    managementCIDRs = ["0.0.0.0/0" "::/0"];\n'
     printf '    repoDir = %s;\n' "$(maestro_nix_quote "$repo_dir")"
     printf '    gitName = %s;\n' "$(maestro_nix_quote "$git_name")"
     printf '    gitEmail = %s;\n' "$(maestro_nix_quote "$git_email")"

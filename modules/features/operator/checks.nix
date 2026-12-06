@@ -51,7 +51,10 @@
             ../../release/publication/_source/release-split.sh
           ];
         };
-        command = "MAESTRO_SKIP_EVAL=1 bash ./modules/features/operator/_tests/run.sh";
+        command = ''
+          export MAESTRO_FIXTURE_NIXPKGS_LIB=${pkgs.path}/lib
+          MAESTRO_SKIP_EVAL=1 bash ./modules/features/operator/_tests/run.sh
+        '';
         nativeBuildInputs = fixtureInputs ++ [pkgs.yq-go pkgs.openssh pkgs.gh (import ../../ci/graph/_lib/nix.nix {inherit pkgs;})];
       };
     };

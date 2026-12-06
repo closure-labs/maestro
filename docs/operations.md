@@ -28,7 +28,9 @@ maestroctl apply --dry-run
 maestroctl apply
 ```
 
-Use `maestroctl boot` to make the new generation active after the next reboot.
+Use `maestroctl boot` to build and stage the new generation for the next reboot.
+The console update menu offers the same action. Editing the checkout afterwards
+requires another build to change the staged generation.
 
 ## Roll back
 
@@ -38,6 +40,15 @@ maestroctl rollback --ask
 
 The boot menu provides older generations for recovery. Maestro keeps up to ten
 boot entries.
+
+Generation rollback changes the software and system configuration. XO and Valkey
+keep their application data on the guest's writable disk. Before changing XO
+versions, export the XO configuration and take a consistent VM backup that
+includes the appliance disk. Keep the operator checkout and separately supplied
+TLS keys or runtime secrets in your recovery procedure. If a generation rollback
+cannot read state written by the new version, restore the matching VM backup or
+restore the XO configuration into a compatible appliance. Verify XO access and
+backup-job configuration before resuming scheduled jobs.
 
 ## Update
 
@@ -57,7 +68,8 @@ maestroctl update xoa
 
 Review `flake.lock` after a flake update and `.tack/pins.lock.json` after an
 XO update. Apply the new generation and record the lock-file update with
-`maestroctl commit`.
+`maestroctl commit`. These commands update a local appliance. The official
+distribution process qualifies the XO pin and upstream handoff together.
 
 ## Inspect logs
 

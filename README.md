@@ -4,8 +4,8 @@
 
 Maestro packages Xen Orchestra Community Edition as one NixOS appliance.
 Build a sealed template, clone it for your pool, and manage the appliance through
-a guided console or `maestroctl`. Each clone starts with its own machine and
-SSH host identities.
+a guided console or `maestroctl`. Each clone starts with its own machine, SSH
+host, and automatically generated XO TLS identities.
 
 ```text
 XCP-ng pool  →  Maestro virtual machine  →  Xen Orchestra web interface
@@ -58,8 +58,9 @@ Build the installer ISO directly from the flake:
 nix build --accept-flake-config .#installer-iso
 ```
 
-The ISO is available at `result/iso/maestro-installer.iso`. Build and deploy the
-same checkout in one operation with:
+The ISO is available at `result/iso/maestro-installer.iso`. To build and deploy
+the same commit, use a clean Git checkout whose `HEAD` matches the remote
+installation branch:
 
 ```bash
 INSTALLER_SOURCE=build \
