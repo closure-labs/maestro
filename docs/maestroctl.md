@@ -66,6 +66,16 @@ with `maestroctl commit`.
 ## Machine-readable output
 
 - `status --json` returns the status snapshot used by the console.
+- Open **Status** → **System Generations** to see the same runtime details in
+  the console.
+- The `system` object reports the booted closure, the live closure, and the
+  selected system profile. A live switch can change the live closure while
+  leaving the booted closure in place. The selected profile is the ordinary
+  next boot choice and the boot menu can select other generations.
+- `system.runningXoPackage` identifies the store package recorded by the
+  active XO service invocation. The closure and package fields use `null`
+  when unavailable. `system.serviceStates` reports systemd state for XO,
+  Valkey, and the Xen guest agent.
 - `diff --json` returns changed paths and Git status codes.
 
 [Back to documentation](index.md)

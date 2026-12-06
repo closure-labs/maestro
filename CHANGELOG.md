@@ -9,6 +9,11 @@ correspond to published GitHub tags.
 
 ## [Unreleased]
 
+### Added
+
+- Show booted, running, and selected system closures, the running XO package,
+  and appliance service states in `maestroctl status` and the console.
+
 ## [3.3.0] - 2026-12-06
 
 ### Fixed

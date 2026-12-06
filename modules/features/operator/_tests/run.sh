@@ -63,22 +63,57 @@ grep -Fxq '.tack/pins.lock.json' <<<"$actual" || fail "Tack lock was not staged"
 # Boot staging builds while the operator selects it and follows the system
 # profile, including when the operator boots an older generation manually.
 mkdir -p "$temporary/managed/modules/features/operator/cli/_source/lib" \
-  "$temporary/boot-bin" "$temporary/running" "$temporary/staged" "$temporary/state"
+  "$temporary/managed/modules/features/operator/menu/_source/backend" \
+  "$temporary/boot-bin" "$temporary/running" "$temporary/staged" "$temporary/switched" \
+  "$temporary/state" "$temporary/xo-runtime"
 cp "$TEST_ROOT/modules/features/operator/cli/_source/lib/common.sh" \
   "$temporary/managed/modules/features/operator/cli/_source/lib/"
+cp "$TEST_ROOT/modules/features/operator/menu/_source/backend/"{lib,state}.sh \
+  "$temporary/managed/modules/features/operator/menu/_source/backend/"
+ln -s "$temporary/running" "$temporary/booted-system"
 ln -s "$temporary/running" "$temporary/current-system"
 ln -s "$temporary/running" "$temporary/system-profile"
 cat >"$temporary/boot-bin/nh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $1 == os && $2 == boot ]]
-ln -sfn "$FIXTURE_STAGED_GENERATION" "$MAESTRO_SYSTEM_PROFILE"
+[[ $1 == os ]]
+case "$2" in
+  boot) ln -sfn "$FIXTURE_STAGED_GENERATION" "$MAESTRO_SYSTEM_PROFILE" ;;
+  switch)
+    ln -sfn "$FIXTURE_SWITCHED_GENERATION" "$MAESTRO_SYSTEM_PROFILE"
+    ln -sfn "$FIXTURE_SWITCHED_GENERATION" "$MAESTRO_CURRENT_SYSTEM"
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+cat >"$temporary/boot-bin/nixos-rebuild" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $1 == switch && $2 == --rollback ]]
+ln -sfn "$FIXTURE_SWITCHED_GENERATION" "$MAESTRO_SYSTEM_PROFILE"
+ln -sfn "$FIXTURE_SWITCHED_GENERATION" "$MAESTRO_CURRENT_SYSTEM"
+EOF
+cat >"$temporary/boot-bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+exec "$@"
 EOF
 cat >"$temporary/boot-bin/id" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $1 == -u ]]
 printf '1000\n'
+EOF
+cat >"$temporary/boot-bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $1 = show && $3 = -p && $5 = --value ]]
+case "$2:$4" in
+  xo-server.service:LoadState|valkey-xo.service:LoadState) printf 'loaded\n' ;;
+  xo-server.service:ActiveState) printf '%s\n' "${FIXTURE_XO_STATE:-active}" ;;
+  xo-server.service:InvocationID) printf '%s\n' "$FIXTURE_XO_INVOCATION" ;;
+  valkey-xo.service:ActiveState) printf 'active\n' ;;
+  *) printf 'not-found\n' ;;
+esac
 EOF
 for executable in "$temporary/boot-bin/"*; do
   sed -i "1c#!${BASH}" "$executable"
@@ -87,16 +122,55 @@ done
 (
   export MAESTRO_SYSTEM_ROOT="$temporary/managed"
   export MAESTRO_SHARED_STATE_DIR="$temporary/state"
+  export MAESTRO_BOOTED_SYSTEM="$temporary/booted-system"
   export MAESTRO_CURRENT_SYSTEM="$temporary/current-system"
   export MAESTRO_SYSTEM_PROFILE="$temporary/system-profile"
+  export MAESTRO_XO_RUNTIME_DIR="$temporary/xo-runtime"
   export FIXTURE_STAGED_GENERATION="$temporary/staged"
-  state="$TEST_ROOT/modules/features/operator/menu/_source/backend/state.sh"
-  bash "$state" --json | jq -e '.rebuildQueued == false' >/dev/null
-  PATH="$temporary/boot-bin:$PATH" bash "$TEST_ROOT/modules/features/operator/cli/_source/maestroctl.sh" boot
-  bash "$state" --json | jq -e '.rebuildQueued == true and .lastApply.action == "boot"' >/dev/null
+  export FIXTURE_SWITCHED_GENERATION="$temporary/switched"
+  export FIXTURE_XO_INVOCATION=0123456789abcdef0123456789abcdef
+  xo_package=/nix/store/0123456789abcdfghijklmnpqrsvwxyz-xen-orchestra-ce-6.11.0
+  ln -s "$xo_package" "$MAESTRO_XO_RUNTIME_DIR/package-$FIXTURE_XO_INVOCATION"
+  cli="$TEST_ROOT/modules/features/operator/cli/_source/maestroctl.sh"
+  run_boot_fixture() {
+    PATH="$temporary/boot-bin:$PATH" bash "$@"
+  }
+  run_boot_fixture "$cli" status --json | jq -e --arg running "$temporary/running" --arg package "$xo_package" '
+    .rebuildQueued == false and .system.bootedClosure == $running and .system.runningClosure == $running
+    and .system.selectedClosure == $running and .system.runningXoPackage == $package
+    and .system.serviceStates == {"xo-server.service":"active", "valkey-xo.service":"active", "xen-guest-agent.service":"unavailable"}
+  ' >/dev/null
+  grep -Fxq "Running XO package: $xo_package" <<<"$(run_boot_fixture "$cli" status)"
+  run_boot_fixture "$cli" apply
+  run_boot_fixture "$cli" status --json | jq -e --arg booted "$temporary/running" --arg switched "$temporary/switched" '
+    .rebuildQueued == false and .lastApply.action == "switch" and .system.bootedClosure == $booted
+    and .system.runningClosure == $switched and .system.selectedClosure == $switched
+  ' >/dev/null
+  run_boot_fixture "$cli" boot
+  printf '\n# edit after staging\n' >> "$temporary/managed/host/menu.nix"
+  run_boot_fixture "$cli" status --json | jq -e --arg booted "$temporary/running" --arg switched "$temporary/switched" --arg staged "$temporary/staged" '
+    .rebuildQueued and .lastApply.action == "boot" and .system.bootedClosure == $booted
+    and .system.runningClosure == $switched and .system.selectedClosure == $staged
+  ' >/dev/null
   test ! -e "$MAESTRO_SHARED_STATE_DIR/rebuild-on-boot.env"
+  ln -sfn "$FIXTURE_STAGED_GENERATION" "$MAESTRO_BOOTED_SYSTEM"
   ln -sfn "$FIXTURE_STAGED_GENERATION" "$MAESTRO_CURRENT_SYSTEM"
-  bash "$state" --json | jq -e '.rebuildQueued == false' >/dev/null
+  run_boot_fixture "$cli" status --json | jq -e --arg staged "$temporary/staged" '
+    .rebuildQueued == false and .system.bootedClosure == $staged and .system.runningClosure == $staged
+  ' >/dev/null
+
+  # A live rollback changes the profile and running closure without rebooting.
+  run_boot_fixture "$cli" rollback
+  run_boot_fixture "$cli" status --json | jq -e --arg switched "$temporary/switched" --arg staged "$temporary/staged" '
+    .rebuildQueued == false and .lastApply.action == "rollback" and .system.bootedClosure == $staged
+    and .system.runningClosure == $switched and .system.selectedClosure == $switched
+  ' >/dev/null
+  FIXTURE_XO_INVOCATION=ffffffffffffffffffffffffffffffff run_boot_fixture "$cli" status --json \
+    | jq -e '.system.runningXoPackage == null' >/dev/null
+  FIXTURE_XO_STATE=failed run_boot_fixture "$cli" status --json \
+    | jq -e '.system.serviceStates["xo-server.service"] == "failed" and .system.runningXoPackage == null' >/dev/null
+  MAESTRO_SYSTEM_PROFILE="$temporary/missing-profile" run_boot_fixture "$cli" status --json \
+    | jq -e '.system.selectedClosure == null and .rebuildQueued == false' >/dev/null
 )
 
 # First-install builds use Determinate Systems' unauthenticated bootstrap cache

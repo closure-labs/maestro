@@ -107,7 +107,19 @@ struct Snapshot {
     web_ui_url: Option<String>,
     rebuild_queued: bool,
     rebuild_needed: bool,
+    #[serde(default)]
+    system: SystemStatus,
     last_apply: Option<ApplyState>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SystemStatus {
+    booted_closure: Option<String>,
+    running_closure: Option<String>,
+    selected_closure: Option<String>,
+    running_xo_package: Option<String>,
+    service_states: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -167,6 +179,7 @@ enum ConfirmChoice {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActionKind {
+    ShowGenerations,
     RefreshSnapshot,
     CheckForUpdates,
     ToggleExtras,
@@ -295,7 +308,13 @@ struct App {
     tick: usize,
 }
 
-const STATUS_ACTIONS: [ActionItem; 2] = [
+const STATUS_ACTIONS: [ActionItem; 3] = [
+    ActionItem {
+        kind: ActionKind::ShowGenerations,
+        title: "System Generations",
+        detail:
+            "Inspect booted and live closures, the selected profile, and systemd service states.",
+    },
     ActionItem {
         kind: ActionKind::RefreshSnapshot,
         title: "Refresh Snapshot",
@@ -1437,6 +1456,11 @@ fn run_palette_action(app: &mut App, action: PaletteAction) -> Result<()> {
 
 fn run_quick_action(app: &mut App, kind: ActionKind) -> Result<()> {
     match kind {
+        ActionKind::ShowGenerations => {
+            app.set_page(Page::Status);
+            app.set_focus(Focus::Options);
+            *app.current_selection_mut() = 0;
+        }
         ActionKind::RefreshSnapshot => {
             app.refresh_snapshot()?;
             app.start_update_check();
@@ -1541,6 +1565,7 @@ fn activate_selected_option(terminal: &mut AppTerminal, app: &mut App) -> Result
 
 fn activate_action_kind(terminal: &mut AppTerminal, app: &mut App, kind: ActionKind) -> Result<()> {
     match kind {
+        ActionKind::ShowGenerations => run_quick_action(app, kind)?,
         ActionKind::RefreshSnapshot => {
             app.refresh_snapshot()?;
             app.start_update_check();
@@ -2243,7 +2268,7 @@ fn render(frame: &mut Frame, app: &App) {
     );
 
     let outer = inset_rect(area, 1, 1);
-    if outer.width < 80 || outer.height < 22 {
+    if area.width < 80 || outer.height < 22 {
         render_too_small(frame, outer, app);
         if let Some(modal) = &app.modal {
             render_input_modal(frame, outer, modal);
@@ -2562,6 +2587,16 @@ fn render_page(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn render_status(frame: &mut Frame, area: Rect, app: &App) {
+    if app.focus_is(Focus::Options)
+        && matches!(
+            app.selected_menu_option(),
+            Some(MenuOption::Action(ActionKind::ShowGenerations))
+        )
+    {
+        render_runtime_status(frame, area, &app.snapshot.system);
+        return;
+    }
+
     let alert_count = app.alerts().len() as u16;
     let alert_height = (alert_count.saturating_add(3)).clamp(4, 7);
     let top_height = if area.height >= 20 { 10 } else { 9 };
@@ -2570,7 +2605,7 @@ fn render_status(frame: &mut Frame, area: Rect, app: &App) {
         .constraints([
             Constraint::Length(top_height),
             Constraint::Length(alert_height),
-            Constraint::Min(6),
+            Constraint::Min(0),
         ])
         .split(area);
 
@@ -2583,6 +2618,44 @@ fn render_status(frame: &mut Frame, area: Rect, app: &App) {
     render_repository_status(frame, top[1], app);
     render_alerts(frame, rows[1], app);
     render_recent_activity(frame, rows[2], app);
+}
+
+fn render_runtime_status(frame: &mut Frame, area: Rect, system: &SystemStatus) {
+    let inner = draw_panel(frame, area, "System Generations", false, PanelTone::Neutral);
+    let service = |unit| {
+        system
+            .service_states
+            .get(unit)
+            .map(String::as_str)
+            .unwrap_or("unavailable")
+    };
+    let valkey_unit = if system.service_states.contains_key("valkey-xo.service") {
+        "valkey-xo.service"
+    } else {
+        "redis-xo.service"
+    };
+    let mut lines: Vec<_> = [
+        ("Booted", &system.booted_closure),
+        ("Running", &system.running_closure),
+        ("Selected", &system.selected_closure),
+        ("XO Package", &system.running_xo_package),
+    ]
+    .into_iter()
+    .map(|(label, value)| {
+        key_value_line(
+            label,
+            value.as_deref().unwrap_or("unavailable"),
+            COLOR_FG_MAIN,
+        )
+    })
+    .collect();
+    lines.push(Line::from(format!(
+        "systemd: XO {}  Valkey {}  Xen agent {}",
+        service("xo-server.service"),
+        service(valkey_unit),
+        service("xen-guest-agent.service"),
+    )));
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
 }
 
 fn render_system_summary(frame: &mut Frame, area: Rect, app: &App) {
@@ -3769,6 +3842,7 @@ mod tests {
             web_ui_url: Some("https://192.0.2.10".to_string()),
             rebuild_queued: false,
             rebuild_needed: false,
+            system: SystemStatus::default(),
             last_apply: Some(ApplyState {
                 result: "success".to_string(),
                 action: "switch".to_string(),
@@ -3782,7 +3856,11 @@ mod tests {
     }
 
     fn render_text(app: &App) -> String {
-        let backend = TestBackend::new(132, 38);
+        render_text_at_size(app, 132, 38)
+    }
+
+    fn render_text_at_size(app: &App, width: u16, height: u16) -> String {
+        let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal");
         terminal.draw(|frame| render(frame, app)).expect("draw");
         terminal
@@ -3821,6 +3899,47 @@ mod tests {
         ] {
             assert!(text.contains(label), "missing primary menu label {label}");
         }
+    }
+
+    #[test]
+    fn status_shows_closures_and_service_state() {
+        let mut snapshot = sample_snapshot();
+        snapshot.system = SystemStatus {
+            booted_closure: Some("/nix/store/booted-nixos-system".to_string()),
+            running_closure: Some("/nix/store/running-nixos-system".to_string()),
+            selected_closure: Some("/nix/store/selected-nixos-system".to_string()),
+            running_xo_package: Some("/nix/store/running-xen-orchestra-ce".to_string()),
+            service_states: HashMap::from([
+                ("xo-server.service".to_string(), "active".to_string()),
+                ("redis-xo.service".to_string(), "active".to_string()),
+                ("xen-guest-agent.service".to_string(), "failed".to_string()),
+            ]),
+        };
+        let mut app = App::new(PathBuf::from("/tmp/maestro-test"), snapshot);
+        run_quick_action(&mut app, ActionKind::ShowGenerations).expect("system generations action");
+        let text = render_text(&app);
+
+        for value in [
+            "/nix/store/booted-nixos-system",
+            "/nix/store/running-nixos-system",
+            "/nix/store/selected-nixos-system",
+            "/nix/store/running-xen-orchestra-ce",
+            "systemd: XO active  Valkey active  Xen agent failed",
+        ] {
+            assert!(text.contains(value), "missing runtime status {value}");
+        }
+    }
+
+    #[test]
+    fn compact_status_keeps_alerts_and_generation_details_reachable() {
+        let mut app = App::new(PathBuf::from("/tmp/maestro-test"), sample_snapshot());
+        let status = render_text_at_size(&app, 80, 24);
+        assert!(status.contains("Alerts"));
+        run_quick_action(&mut app, ActionKind::ShowGenerations).expect("system generations action");
+        let generations = render_text_at_size(&app, 80, 24);
+        assert!(generations.contains("System Generations"));
+        assert!(generations.contains("XO Package"));
+        assert!(generations.contains("Xen agent"));
     }
 
     #[test]

@@ -62,6 +62,11 @@
             set -euo pipefail
             export HOME=${lib.escapeShellArg cfg.home}
             export NODE_ENV=production
+            if [[ ''${INVOCATION_ID:-} =~ ^[0-9a-f]{32}$ ]]; then
+              if ! ${pkgs.coreutils}/bin/ln -sT -- ${lib.escapeShellArg (toString cfg.package)} "/run/xo-server/package-$INVOCATION_ID"; then
+                printf '%s\n' 'Could not record the XO package for this service invocation.' >&2
+              fi
+            fi
             exec ${cfg.package}/bin/xo-server "$@"
           '';
           templateSession = pkgs.writeShellApplication {
