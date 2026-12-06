@@ -9,10 +9,15 @@ correspond to published GitHub tags.
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-06
+
 ### Fixed
 
 - Generate the operator management CIDR policy during installation and clear
   generated XO TLS keys when sealing templates so clones receive distinct keys.
+
+- Clear the generated Xen Orchestra session secret when sealing a template so
+  NoCloud clones generate their own session secrets.
 
 - Pin both scheduled security refresh jobs to the same policy commit. Defer a
   superseded refresh and retry after successful CI on current main.
@@ -32,6 +37,8 @@ correspond to published GitHub tags.
   Bind local template media and installed source to the same published commit.
 - Propose verified XO pin and handoff updates together through the Decider App.
   Weekly Nix and devenv lock PRs use the same verified App identity.
+- Verify native upstream publication evidence before importing the XO pin and
+  handoff. The default XO runtime remains Xen Orchestra CE 6.11.0.
 
 - Run workflow lint, shell lint and CI fixtures alongside planning. Require
   preflight to pass before starting the repository audit or appliance
