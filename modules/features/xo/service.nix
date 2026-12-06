@@ -19,6 +19,10 @@
             then pkgs.valkey-compat
             else pkgs.valkey;
           storageEnabled = cfg.storage.enableNFS || cfg.storage.enableCIFS || cfg.storage.enableVHD;
+          webRoot =
+            if cfg.generationConfig.enable
+            then "${cfg.package}/libexec/xen-orchestra"
+            else "${cfg.home}/xen-orchestra";
           expectedListeners =
             [{port = 80;}]
             ++ optionals cfg.tls.enable [
@@ -29,9 +33,9 @@
               }
             ];
           expectedMounts = {
-            "/" = "${cfg.home}/xen-orchestra/@xen-orchestra/web/dist";
-            "/v5" = "${cfg.home}/xen-orchestra/packages/xo-web/dist";
-            "/v6" = "${cfg.home}/xen-orchestra/@xen-orchestra/web/dist";
+            "/" = "${webRoot}/@xen-orchestra/web/dist";
+            "/v5" = "${webRoot}/packages/xo-web/dist";
+            "/v6" = "${webRoot}/@xen-orchestra/web/dist";
           };
           tomlFormat = pkgs.formats.toml {};
           configFragments = {
@@ -58,6 +62,18 @@
           configFragmentPaths =
             map (feature: "/etc/xo-server/config.nixos-${feature}.toml")
             (builtins.attrNames configFragments);
+          generationConfig = (pkgs.formats.json {}).generate "maestro-xo-generation.json" (
+            {
+              version = 1;
+              config = lib.recursiveUpdate cfg.generationConfig.extraConfig (
+                lib.foldl' lib.recursiveUpdate {} (builtins.attrValues configFragments)
+              );
+            }
+            // optionalAttrs (cfg.generationConfig.sessionSecretFile != null) {
+              inherit (cfg.generationConfig) sessionSecretFile;
+            }
+          );
+          generationArg = lib.optionalString cfg.generationConfig.enable "${lib.escapeShellArg "--nix-generation-config=${generationConfig}"} ";
           startXO = pkgs.writeShellScript "xo-start" ''
             set -euo pipefail
             export HOME=${lib.escapeShellArg cfg.home}
@@ -67,7 +83,7 @@
                 printf '%s\n' 'Could not record the XO package for this service invocation.' >&2
               fi
             fi
-            exec ${cfg.package}/bin/xo-server "$@"
+            exec ${cfg.package}/bin/xo-server ${generationArg}"$@"
           '';
           templateSession = pkgs.writeShellApplication {
             name = "maestro-xo-template-session";
@@ -207,6 +223,7 @@
 
               serviceConfig = {
                 EnvironmentFile = cfg.extraServerEnvFiles;
+                UnsetEnvironment = mkIf cfg.generationConfig.enable ["NODE_OPTIONS" "NODE_PATH"];
                 User = cfg.user;
                 Group = cfg.group;
                 WorkingDirectory = "${cfg.package}/libexec/xen-orchestra";
@@ -252,16 +269,41 @@
               };
             };
 
-            assertions = [
-              {
-                assertion = lib.all (path: lib.hasPrefix "/" path && !(lib.hasPrefix "/nix/store/" path)) cfg.extraServerEnvFiles;
-                message = "maestro.xo.extraServerEnvFiles must be absolute runtime filenames outside the Nix store.";
-              }
-              {
-                assertion = cfg.package != null;
-                message = "maestro.xo.package must be configured.";
-              }
-            ];
+            assertions =
+              [
+                {
+                  assertion = lib.all (path: lib.hasPrefix "/" path && !(lib.hasPrefix "/nix/store/" path)) cfg.extraServerEnvFiles;
+                  message = "maestro.xo.extraServerEnvFiles must be absolute runtime filenames outside the Nix store.";
+                }
+                {
+                  assertion = cfg.package != null;
+                  message = "maestro.xo.package must be configured.";
+                }
+              ]
+              ++ optionals cfg.generationConfig.enable [
+                {
+                  assertion = (cfg.package.nixGenerationConfigVersion or null) == 1;
+                  message = "maestro.xo.generationConfig requires an admitted XO package with generation configuration support.";
+                }
+                {
+                  assertion = !lib.hasAttrByPath ["http" "sessionSecret"] cfg.generationConfig.extraConfig;
+                  message = "Pass the XO session secret through maestro.xo.generationConfig.sessionSecretFile at runtime.";
+                }
+                {
+                  assertion = !lib.hasAttrByPath ["plugins" "lookupPaths"] cfg.generationConfig.extraConfig;
+                  message = "maestro.xo.generationConfig loads plugins from the XO package.";
+                }
+                {
+                  assertion =
+                    cfg.generationConfig.sessionSecretFile
+                    == null
+                    || (
+                      lib.hasPrefix "/" cfg.generationConfig.sessionSecretFile
+                      && !lib.hasPrefix "${builtins.storeDir}/" cfg.generationConfig.sessionSecretFile
+                    );
+                  message = "maestro.xo.generationConfig.sessionSecretFile must be an absolute runtime filename outside the Nix store.";
+                }
+              ];
           };
 
           options.maestro.xo.internal.sudoWrapper = lib.mkOption {

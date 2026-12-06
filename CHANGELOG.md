@@ -14,6 +14,9 @@ correspond to published GitHub tags.
 - Show booted, running, and selected system closures, the running XO package,
   and appliance service states in `maestroctl status` and the console.
 
+- Allow explicit opt-in to generation-owned XO configuration and packaged plugin
+  discovery after qualifying a compatible xo-nixpkg release.
+
 ## [3.3.0] - 2026-12-06
 
 ### Fixed

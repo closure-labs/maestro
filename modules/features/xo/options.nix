@@ -7,6 +7,7 @@
         {
           config,
           lib,
+          pkgs,
           ...
         }: let
           inherit (lib) mkOption types;
@@ -28,6 +29,20 @@
               default = xoPackages.${config.maestro.xo.channel};
               defaultText = lib.literalExpression "xoPackages.\${config.maestro.xo.channel}";
               description = "Xen Orchestra package to run.";
+            };
+            generationConfig = {
+              enable = lib.mkEnableOption "generation-owned XO service configuration and packaged plugin discovery";
+              extraConfig = mkOption {
+                type = types.attrsOf (pkgs.formats.json {}).type;
+                default = {};
+                description = "Additional non-secret XO configuration. Maestro-owned listeners, mounts, and storage settings take precedence.";
+              };
+              sessionSecretFile = mkOption {
+                type = types.nullOr types.str;
+                default = null;
+                example = "/run/secrets/xo-session";
+                description = "Absolute runtime file outside the Nix store containing the operator-managed XO session secret.";
+              };
             };
             user = mkOption {
               type = types.str;
