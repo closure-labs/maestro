@@ -37,6 +37,8 @@
                 postPatch =
                   (old.postPatch or "")
                   + ''
+                    # The unpack hook only makes src/libutil writable.
+                    chmod u+w ../../nix-meson-build-support/common/cxa-throw{,/interpose-cxa-throw.cc}
                     patch --fuzz=0 -d ../.. -p1 < ${./_source/determinate-cxa-throw.patch}
                   '';
               });
