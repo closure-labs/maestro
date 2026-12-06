@@ -16,7 +16,11 @@
           # Use the upstream public source-build interface with patched appliance
           # dependencies. This rebuilds the actual linked runtime, including Nix's
           # libarchive/OpenSSL consumers; changing a CLI package would not do that.
-          determinateComponents = inputs.determinate.inputs.nix.lib.makeComponents {inherit pkgs;};
+          determinateComponents = inputs.determinate.inputs.nix.lib.makeComponents {
+            # Match Nixpkgs' Nix dependency selection for scoped IPv6 URLs.
+            # https://github.com/NixOS/nix/issues/16180
+            pkgs = pkgs.extend (_: prev: {boost = prev.boost189;});
+          };
           patchedDeterminateNix = determinateComponents.nix-everything;
           determinateNix = pkgs.symlinkJoin {
             name = "determinate-nix-${upstreamDeterminateNix.version}";
