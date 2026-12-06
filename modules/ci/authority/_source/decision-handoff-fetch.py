@@ -16,6 +16,7 @@ import common
 import operations
 import decision_packets as packets
 import destinations
+import xo_native_handoff
 from decision_authority import github_api, document_at
 from security_decisions import load_json, canonical_hash
 
@@ -111,6 +112,14 @@ def actual_output(directory):
     return {'storePath': path, 'narHash': info['narHash']}
 
 
+def selected_handoff_policy(source_policy, current_policy):
+    binding = ('repository', 'revision', 'channel', 'storePath', 'narHash')
+    if current_policy.get('mode') == 'official' and all(
+            current_policy.get(key) == source_policy.get(key) for key in binding):
+        return current_policy
+    return source_policy
+
+
 def handoff_documents(source_policy, current_policy, profile):
     """Select fresh observations without changing the source-pinned product."""
     setting = os.environ.get('MAESTRO_PACKET_METADATA_BATCH_ENABLED', 'false')
@@ -130,12 +139,7 @@ def handoff_documents(source_policy, current_policy, profile):
                        'Immutable checked XO packet reference required')
         return value
     original = packet(source_policy)
-    selected = original
-    binding = ('repository', 'revision', 'channel', 'storePath', 'narHash')
-    if (current_policy.get('mode') == 'official'
-            and canonical_hash({key: current_policy.get(key) for key in binding})
-            == canonical_hash({key: source_policy.get(key) for key in binding})):
-        selected = packet(current_policy)
+    selected = packet(selected_handoff_policy(source_policy, current_policy))
     rotated = canonical_hash(selected) != canonical_hash(original)
     original_product = None
     if rotated:
@@ -221,7 +225,7 @@ def materialize():
     common.emit(verify_upstream(policy, live_policy))
 
 
-def verify_upstream(policy, live_policy):
+def verify_upstream(policy, live_policy, *, release_tag=None):
     upstream_token = os.environ.get('XO_AUTHORITY_TOKEN')
     common.require(isinstance(upstream_token, str) and upstream_token.strip(),
                    'Repository-scoped XO_AUTHORITY_TOKEN is required for live upstream authority')
@@ -229,14 +233,17 @@ def verify_upstream(policy, live_policy):
     # its upstream gh children receive the separately scoped read credential.
     os.environ['GH_TOKEN'] = upstream_token
     profile = policy['channel']
-    upstream = {'repository': 'closure-labs/xo-nixpkg'}
-    main = common.main_revision(upstream)
-    upstream_policy = document_at(github_api, upstream['repository'], 'ci/decision-policy.json', main)
+    selected = selected_handoff_policy(policy, live_policy)
+    native = 'publication' in selected
     with tempfile.TemporaryDirectory() as temporary:
         temporary = Path(temporary)
         config_path = temporary / 'upstream-policy.json'
-        config_path.write_text(json.dumps(upstream_policy))
-        upstream = common.config(config_path, live=True, enabled=True)
+        if not native:
+            upstream = {'repository': 'closure-labs/xo-nixpkg'}
+            main = common.main_revision(upstream)
+            upstream_policy = document_at(github_api, upstream['repository'], 'ci/decision-policy.json', main)
+            config_path.write_text(json.dumps(upstream_policy))
+            common.config(config_path, live=True, enabled=True)
         # XO publishes handoffs in its dedicated product packet repository;
         # security decisions remain in the distinct -decisions repository.
         packets.REGISTRY = 'ghcr.io/closure-labs/xo-nixpkg-products'
@@ -245,6 +252,8 @@ def verify_upstream(policy, live_policy):
         fetched.mkdir()
         for name, data in handoff_documents(policy, live_policy, profile).items():
             (fetched/name).write_bytes(data)
+        if native:
+            return xo_native_handoff.verify(fetched, selected, github_api, release_tag=release_tag)
         command = [sys.executable, str(Path(common.__file__).with_name('handoff.py')), '--config', str(config_path),
                    '--handoff', str(fetched / ('handoff-' + profile + '.json')), '--directory', str(fetched),
                    '--expected-revision', policy['revision'], '--expected-channel', profile,
@@ -252,23 +261,31 @@ def verify_upstream(policy, live_policy):
         return json.loads(common.command(command, timeout=900))
 
 
-def verify_intake(lock, store_path, reference, digest):
+def verify_intake(lock, store_path, reference, digest, publisher_run, publisher_attempt):
+    common.require(all(re.fullmatch(r'[1-9][0-9]*', value) for value in (publisher_run, publisher_attempt)),
+                   'Exact XO native publication run and attempt required')
+    locked = load_json(lock)
+    release_tag = locked.get('xo-nixpkg', {}).get('tag', '')
+    common.require(isinstance(release_tag, str) and re.fullmatch(r'v0\.[0-9]+\.[0-9]+', release_tag),
+                   'Exact XO project release tag required')
     policy = {
         'schema': 1,
         'mode': 'official',
         'repository': 'closure-labs/xo-nixpkg',
-        'revision': locked_revision(Path.cwd(), load_json(lock)),
+        'revision': locked_revision(Path.cwd(), locked),
         'channel': 'xo-latest',
         **public_output(store_path),
         'packet': {'reference': reference, 'sha256': digest},
+        'publication': {'runId': int(publisher_run), 'runAttempt': int(publisher_attempt)},
     }
-    verify_upstream(policy, policy)
+    verify_upstream(policy, policy, release_tag=release_tag)
     common.emit(policy)
 
 
 def main(argv=()):
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('--verify-intake', nargs=4, metavar=('TACK_LOCK', 'STORE_PATH', 'PACKET', 'SHA256'))
+    cli.add_argument('--verify-intake', nargs=6,
+                     metavar=('TACK_LOCK', 'STORE_PATH', 'PACKET', 'SHA256', 'PUBLISHER_RUN', 'PUBLISHER_ATTEMPT'))
     args = cli.parse_args(argv)
     with operations.budget(900):
         if args.verify_intake:
