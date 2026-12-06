@@ -31,6 +31,15 @@
               });
               # Keep Meson's output separate from libstore's build/ sources.
               nix-store = prev.nix-store.overrideAttrs (_: {mesonBuildDir = "meson-build";});
+              # Keep exception forwarding working for consumers that load
+              # libnixutil transitively, after the C++ runtime.
+              nix-util = prev.nix-util.overrideAttrs (old: {
+                postPatch =
+                  (old.postPatch or "")
+                  + ''
+                    patch --fuzz=0 -d ../.. -p1 < ${./_source/determinate-cxa-throw.patch}
+                  '';
+              });
             });
           patchedDeterminateNix = determinateComponents.nix-everything;
           determinateNix = pkgs.symlinkJoin {
