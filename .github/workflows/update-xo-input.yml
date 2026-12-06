@@ -16,6 +16,14 @@ on:
         description: Upstream handoff descriptor SHA-256
         required: true
         type: string
+      publisher_run:
+        description: Successful protected XO publication run ID
+        required: true
+        type: string
+      publisher_attempt:
+        description: Exact successful XO publication attempt
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -56,6 +64,8 @@ jobs:
           XO_RELEASE_TAG: ${{ inputs.release_tag }}
           XO_HANDOFF_REFERENCE: ${{ inputs.handoff_reference }}
           XO_HANDOFF_SHA256: ${{ inputs.handoff_sha256 }}
+          XO_PUBLICATION_RUN: ${{ inputs.publisher_run }}
+          XO_PUBLICATION_ATTEMPT: ${{ inputs.publisher_attempt }}
           XO_AUTHORITY_TOKEN: ${{ steps.upstream.outputs.token }}
           REGISTRY_TOKEN: ${{ github.token }}
         run: nix run --accept-flake-config .#devenv -- tasks run --mode single --option 'packages:pkgs!' '' automation:prepare-xo-intake
