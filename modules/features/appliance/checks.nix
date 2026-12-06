@@ -36,6 +36,7 @@
       assert appliance.maestro.xo.fileRestore.enable;
       assert appliance.systemd.services.xo-server.environment.XO_FILE_RESTORE_HELPER == lib.getExe appliance.maestro.xo.internal.fileRestorePackage;
       assert appliance.maestro.xo.storage.libvhdiPackage == xoPackages.libvhdi;
+      assert appliance.programs.fuse.enable;
       assert appliance.programs.fuse.userAllowOther;
       assert builtins.elem "fuse" appliance.users.users.${appliance.maestro.xo.user}.extraGroups;
       assert appliance.services.redis.servers.xo.enable;
