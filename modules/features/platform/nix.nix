@@ -12,15 +12,24 @@
         }: let
           # Retain the official output for cache preflight/provenance; the installed
           # runtime below is rebuilt from the same source with appliance dependencies.
-          upstreamDeterminateNix = inputs.determinate.inputs.nix.packages.${pkgs.stdenv.hostPlatform.system}.default;
+          determinateSource = inputs.determinate.inputs.nix;
+          upstreamDeterminateNix = determinateSource.packages.${pkgs.stdenv.hostPlatform.system}.default;
           # Use the upstream public source-build interface with patched appliance
           # dependencies. This rebuilds the actual linked runtime, including Nix's
           # libarchive/OpenSSL consumers; changing a CLI package would not do that.
-          determinateComponents = inputs.determinate.inputs.nix.lib.makeComponents {
-            # Match Nixpkgs' Nix dependency selection for scoped IPv6 URLs.
-            # https://github.com/NixOS/nix/issues/16180
-            pkgs = pkgs.extend (_: prev: {boost = prev.boost189;});
-          };
+          determinateComponents =
+            (determinateSource.lib.makeComponents {
+              # Match Nixpkgs' Nix dependency selection for scoped IPv6 URLs.
+              # https://github.com/NixOS/nix/issues/16180
+              pkgs = pkgs.extend (_: prev: {boost = prev.boost189;});
+            }).overrideScope (_: _: {
+              # The Nixpkgs Cargo hook requires system zstd. Retain
+              # Determinate's Wasmtime source and evaluator-specific patch.
+              wasmtime = (pkgs.callPackage "${determinateSource}/packaging/wasmtime.nix" {}).overrideAttrs (old: {
+                nativeBuildInputs = (old.nativeBuildInputs or []) ++ [pkgs.pkg-config];
+                buildInputs = (old.buildInputs or []) ++ [pkgs.zstd];
+              });
+            });
           patchedDeterminateNix = determinateComponents.nix-everything;
           determinateNix = pkgs.symlinkJoin {
             name = "determinate-nix-${upstreamDeterminateNix.version}";
