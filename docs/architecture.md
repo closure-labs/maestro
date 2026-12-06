@@ -142,7 +142,7 @@ short-lived, root-readable credential file.
 - architecture: `x86_64-linux`
 - hypervisor: XCP-ng/Xen
 - operator: `maestro`
-- initial state version: `26.05`
+- initial state version for fresh installations: `26.11`
 - XO package and CI tools come from the xo-nixpkg release in
   `.tack/pins.lock.json`. Maestro selects the `latest` XO package by default.
 

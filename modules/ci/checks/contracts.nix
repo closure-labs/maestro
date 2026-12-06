@@ -134,6 +134,7 @@
             ci:publish ci:cache-validation ci:verdict automation:queue \
             automation:fix-hashes \
             automation:update-locks automation:validate-locks automation:open-lock-update-pr \
+            automation:prepare-xo-intake automation:open-xo-intake-pr \
             release:request release:signal release:pending release:continuation \
             release:prepare release:dispatch release:inventory release:verify \
             release:stage release:draft release:attestations release:publish release:advance; do
@@ -198,10 +199,11 @@
 
       automation-fixtures = mkSourceCheck {
         name = "automation-fixtures";
-        nativeBuildInputs = fixtureInputs ++ [pkgs.python3 (import ../graph/_lib/nix.nix {inherit pkgs;})];
+        nativeBuildInputs = fixtureInputs ++ [pkgs.diffutils pkgs.gnutar pkgs.python3 (import ../graph/_lib/nix.nix {inherit pkgs;})];
         command = ''
           bash ./modules/ci/graph/_tests/ci-helpers.sh
           bash ./modules/ci/checks/_tests/update-pr.sh
+          bash ./modules/ci/checks/_tests/prepare-xo-intake.sh
           bash ./modules/ci/graph/_tests/qualification-cache.sh
           bash ./modules/ci/checks/_tests/fix-nix-hashes.sh
           bash ./modules/ci/checks/_tests/ci-runtime-config.sh

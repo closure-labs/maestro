@@ -60,6 +60,45 @@ grep -Fxq 'host/menu.nix' <<<"$actual" || fail "current host configuration was n
 grep -Fxq 'modules/features/operator/example.nix' <<<"$actual" || fail "feature implementation was not staged"
 grep -Fxq '.tack/pins.lock.json' <<<"$actual" || fail "Tack lock was not staged"
 
+# Boot staging builds while the operator selects it and follows the system
+# profile, including when the operator boots an older generation manually.
+mkdir -p "$temporary/managed/modules/features/operator/cli/_source/lib" \
+  "$temporary/boot-bin" "$temporary/running" "$temporary/staged" "$temporary/state"
+cp "$TEST_ROOT/modules/features/operator/cli/_source/lib/common.sh" \
+  "$temporary/managed/modules/features/operator/cli/_source/lib/"
+ln -s "$temporary/running" "$temporary/current-system"
+ln -s "$temporary/running" "$temporary/system-profile"
+cat >"$temporary/boot-bin/nh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $1 == os && $2 == boot ]]
+ln -sfn "$FIXTURE_STAGED_GENERATION" "$MAESTRO_SYSTEM_PROFILE"
+EOF
+cat >"$temporary/boot-bin/id" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $1 == -u ]]
+printf '1000\n'
+EOF
+for executable in "$temporary/boot-bin/"*; do
+  sed -i "1c#!${BASH}" "$executable"
+  chmod +x "$executable"
+done
+(
+  export MAESTRO_SYSTEM_ROOT="$temporary/managed"
+  export MAESTRO_SHARED_STATE_DIR="$temporary/state"
+  export MAESTRO_CURRENT_SYSTEM="$temporary/current-system"
+  export MAESTRO_SYSTEM_PROFILE="$temporary/system-profile"
+  export FIXTURE_STAGED_GENERATION="$temporary/staged"
+  state="$TEST_ROOT/modules/features/operator/menu/_source/backend/state.sh"
+  bash "$state" --json | jq -e '.rebuildQueued == false' >/dev/null
+  PATH="$temporary/boot-bin:$PATH" bash "$TEST_ROOT/modules/features/operator/cli/_source/maestroctl.sh" boot
+  bash "$state" --json | jq -e '.rebuildQueued == true and .lastApply.action == "boot"' >/dev/null
+  test ! -e "$MAESTRO_SHARED_STATE_DIR/rebuild-on-boot.env"
+  ln -sfn "$FIXTURE_STAGED_GENERATION" "$MAESTRO_CURRENT_SYSTEM"
+  bash "$state" --json | jq -e '.rebuildQueued == false' >/dev/null
+)
+
 # First-install builds use Determinate Systems' unauthenticated bootstrap cache
 # rather than the authenticated FlakeHub Cache endpoint.
 actual="$(
@@ -667,21 +706,92 @@ grep -Fxq 'repo_revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$temporary/p
   || fail "Packer did not pin the qualified source revision"
 [[ ! -e $(cat "$temporary/bootstrap.path") ]] || fail "Packer retained its private bootstrap key"
 
-FAKE_INSTALLER_RESULT="$temporary/fake-result" \
-  XCP_HOSTPASSWORD=fixture-password \
-  FAKE_NIX_ARGS="$temporary/nix.args" \
+local_checkout="$temporary/local checkout"
+remote_repo="$temporary/remote.git"
+git init --quiet -b qualification "$local_checkout"
+printf 'fixture\n' >"$local_checkout/flake.nix"
+git -C "$local_checkout" add flake.nix
+git -C "$local_checkout" -c user.name=Fixture -c user.email=fixture@example.invalid \
+  commit --quiet -m 'Fixture installer source'
+checkout_revision=$(git -C "$local_checkout" rev-parse HEAD)
+git clone --bare --quiet "$local_checkout" "$remote_repo"
+
+build_local_installer_fixture() {
+  FAKE_INSTALLER_RESULT="$temporary/fake-result" \
+    XCP_HOSTPASSWORD=fixture-password \
+    FAKE_NIX_ARGS="$temporary/nix.args" \
+    FAKE_BOOTSTRAP_PATH="$temporary/bootstrap.path" \
+    FAKE_PACKER_ARGS="$temporary/packer.args" \
+    MAESTRO_SYSTEM_ROOT="$local_checkout" \
+    MAESTRO_PACKER_ROOT="$TEST_ROOT/modules/features/xcp-ng/template/_source" \
+    NIX_BIN="$temporary/bin/nix" \
+    PACKER_BIN="$temporary/bin/packer" \
+    OPERATOR_PUBLIC_KEY_FILE="$temporary/operator.pub" \
+    INSTALLER_SOURCE=build \
+    REPO_URL="$remote_repo" \
+    REPO_BRANCH=qualification \
+    REPO_REVISION="$1" \
+    bash "$TEST_ROOT/modules/features/xcp-ng/template/_source/build.sh"
+}
+
+build_local_installer_fixture "" >"$temporary/local-installer.log"
+fixture_iso_sha256=$(sha256sum "$temporary/fake-result/iso/maestro-installer.iso")
+grep -Fxq "Installer ISO SHA-256: ${fixture_iso_sha256%% *}" "$temporary/local-installer.log" \
+  || fail "Packer did not report the installed ISO checksum"
+grep -Fxq "Installation source revision: $checkout_revision" "$temporary/local-installer.log" \
+  || fail "Packer did not report the installed checkout revision"
+grep -Fxq "iso_url=$temporary/fake-result/iso/maestro-installer.iso" "$temporary/packer.args" \
+  || fail "Packer build did not use the installer directly from the Nix store"
+grep -Fxq "repo_revision=$checkout_revision" "$temporary/packer.args" \
+  || fail "Packer did not install the local ISO's source revision"
+grep -Fxq 'repo_branch=qualification' "$temporary/packer.args" \
+  || fail "Packer did not install from the verified repository branch"
+grep -Eq "^git\\+file://.*/local%20checkout\\?rev=$checkout_revision#installer-iso$" "$temporary/nix.args" \
+  || fail "Nix did not build the ISO from the verified checkout revision"
+grep -Fxq -- '--accept-flake-config' "$temporary/nix.args" \
+  || fail "installer substitution does not accept the flake cache configuration"
+
+rm -f -- "$temporary/packer.args" "$temporary/nix.args"
+if build_local_installer_fixture bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; then
+  fail "Local installer build accepted a different requested revision"
+fi
+printf 'untracked\n' >"$local_checkout/untracked"
+if build_local_installer_fixture ""; then
+  fail "Local installer build accepted a dirty checkout"
+fi
+rm -- "$local_checkout/untracked"
+git -C "$local_checkout" -c user.name=Fixture -c user.email=fixture@example.invalid \
+  commit --quiet --allow-empty -m 'Unpublished fixture installer source'
+unpublished_revision=$(git -C "$local_checkout" rev-parse HEAD)
+if build_local_installer_fixture "$unpublished_revision"; then
+  fail "Local installer build accepted a requested revision absent from the remote"
+fi
+git -C "$local_checkout" push --quiet "$remote_repo" qualification
+git -C "$local_checkout" checkout --quiet --detach "$checkout_revision"
+if build_local_installer_fixture ""; then
+  fail "Local installer build accepted a remote branch tip different from HEAD"
+fi
+[[ ! -e "$temporary/packer.args" && ! -e "$temporary/nix.args" ]] \
+  || fail "A rejected checkout reached Nix or Packer"
+build_local_installer_fixture "$checkout_revision"
+grep -Fxq "repo_revision=$checkout_revision" "$temporary/packer.args" \
+  || fail "Packer did not honor an explicit published revision matching the checkout"
+
+rm -f -- "$temporary/packer.args" "$temporary/nix.args"
+PKR_VAR_remote_password=fixture-password \
   FAKE_BOOTSTRAP_PATH="$temporary/bootstrap.path" \
   FAKE_PACKER_ARGS="$temporary/packer.args" \
   NIX_BIN="$temporary/bin/nix" \
   PACKER_BIN="$temporary/bin/packer" \
   OPERATOR_PUBLIC_KEY_FILE="$temporary/operator.pub" \
-  INSTALLER_SOURCE=build \
-  REPO_REVISION=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
+  INSTALLER_ISO="$temporary/fake-result/iso/maestro-installer.iso" \
+  REPO_REVISION=dddddddddddddddddddddddddddddddddddddddd \
   bash "$TEST_ROOT/modules/features/xcp-ng/template/_source/build.sh"
 grep -Fxq "iso_url=$temporary/fake-result/iso/maestro-installer.iso" "$temporary/packer.args" \
-  || fail "Packer build did not use the installer directly from the Nix store"
-grep -Fxq -- '--accept-flake-config' "$temporary/nix.args" \
-  || fail "installer substitution does not accept the flake cache configuration"
+  || fail "Packer rejected the explicitly selected installer image"
+grep -Fxq 'repo_revision=dddddddddddddddddddddddddddddddddddddddd' "$temporary/packer.args" \
+  || fail "Packer changed the selected revision for an explicit installer image"
+
 grep -Fxq 'output/' "$TEST_ROOT/.gitignore" \
   || fail "installer artifact directory is not ignored"
 grep -Fxq '/http_cache.sqlite' "$TEST_ROOT/.gitignore" \
@@ -752,7 +862,7 @@ MAESTRO_SYSTEM_ROOT="$temporary/generated" bash -c '
     "$MAESTRO_SETTINGS_FILE" \
     "/home/maestro/maestro" \
     "America/Chicago" \
-    "26.05" \
+    "25.11" \
     "Test Operator" \
     "operator@example.com" \
     keys
@@ -763,6 +873,10 @@ grep -q 'ssh-ed25519 AAAATEST operator@example' "$temporary/generated/host/setti
   || fail "generated settings omitted the SSH key"
 grep -q 'maestro.xo = {' "$temporary/generated/host/settings.nix" \
   || fail "generated settings omitted XO"
+MAESTRO_FIXTURE_SETTINGS="$temporary/generated/host/settings.nix" \
+  nix --extra-experimental-features nix-command eval --impure --json \
+  --file "$TEST_ROOT/modules/features/operator/_tests/generated-host-policy.nix" \
+  >/dev/null || fail "generated settings do not compose with the appliance policy"
 if grep -q 'config.file' "$temporary/generated/host/settings.nix"; then
   fail "generated settings retain the removed handwritten XO configuration option"
 fi

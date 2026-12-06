@@ -56,7 +56,7 @@ Options:
   --git-name NAME       Operator Git author name
   --git-email EMAIL     Operator Git author email
   --timezone ZONE       Appliance time zone
-  --state-version VER   Initial NixOS state version (default: 26.05)
+  --state-version VER   Retain the existing NixOS state version when it cannot be detected
   --ssh-key KEY         Authorized key for maestro; repeatable
   --enable-flakes       Persist nix-command and flakes before validation
   --skip-check          Skip nix flake check
@@ -104,13 +104,25 @@ collect_existing_keys() {
   done
 }
 
+detect_state_version() {
+  if [ -f /etc/nixos/flake.nix ] && [ -z "${NIXOS_CONFIG:-}" ]; then
+    nix --extra-experimental-features 'nix-command flakes' eval --raw --no-write-lock-file \
+      "path:/etc/nixos#nixosConfigurations.$(uname -n).config.system.stateVersion"
+  elif [ -n "${NIXOS_CONFIG:-}" ] || [ -f /etc/nixos/configuration.nix ]; then
+    nix --extra-experimental-features nix-command eval --impure --raw --expr \
+      '(import <nixpkgs/nixos> {}).config.system.stateVersion'
+  else
+    return 1
+  fi
+}
+
 repo_url="${MAESTRO_BOOTSTRAP_SOURCE_REPO_URL:-$BOOTSTRAP_DEFAULT_REPO_URL}"
 branch="${MAESTRO_BOOTSTRAP_SOURCE_BRANCH:-}"
 repo_dir=""
 git_name="Maestro Admin"
 git_email="maestro@maestro"
 timezone="America/Chicago"
-state_version="26.05"
+state_version=""
 persist_flakes=0
 skip_check=0
 skip_hardware=0
@@ -125,7 +137,14 @@ while [ "$#" -gt 0 ]; do
     --git-name) git_name="$2"; shift 2 ;;
     --git-email) git_email="$2"; shift 2 ;;
     --timezone) timezone="$2"; shift 2 ;;
-    --state-version) state_version="$2"; shift 2 ;;
+    --state-version)
+      if [ -z "${2:-}" ]; then
+        bootstrap_error "--state-version requires a value."
+        exit 1
+      fi
+      state_version="$2"
+      shift 2
+      ;;
     --ssh-key) ssh_keys+=("$2"); shift 2 ;;
     --enable-flakes) persist_flakes=1; shift ;;
     --skip-check) skip_check=1; shift ;;
@@ -154,6 +173,18 @@ if [ -z "$branch" ] && [ -n "$current_checkout" ]; then
 fi
 branch="${branch:-$BOOTSTRAP_DEFAULT_BRANCH}"
 repo_dir="${repo_dir:-/home/$BOOTSTRAP_OPERATOR/maestro}"
+
+if [ -z "$state_version" ]; then
+  state_version=$(detect_state_version) || state_version=""
+  if [ -z "$state_version" ]; then
+    if [ -e /run/current-system ] || [ -f /etc/nixos/flake.nix ] \
+      || [ -f /etc/nixos/configuration.nix ] || [ -n "${NIXOS_CONFIG:-}" ]; then
+      bootstrap_error "Could not determine the existing NixOS system.stateVersion. Pass --state-version with its current value."
+      exit 1
+    fi
+    state_version="26.11"
+  fi
+fi
 
 if [ "$persist_flakes" -eq 1 ]; then
   enable_flakes

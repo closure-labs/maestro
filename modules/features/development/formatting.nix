@@ -11,7 +11,9 @@
           exec alejandra "$@"
         fi
 
-        mapfile -d "" nix_files < <(find . -path ./.git -prune -o -type f -name "*.nix" -print0)
+        mapfile -d "" nix_files < <(
+          find . -path ./.git -prune -o -type f -name "*.nix" ! -path './.tack/default.nix' -print0
+        )
         if [ "''${#nix_files[@]}" -eq 0 ]; then
           exit 0
         fi

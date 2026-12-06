@@ -140,30 +140,26 @@ normal Nix realisation still checks the reviewed trusted signatures.
 - A forced build and boot runs every other month so runtime and cache drift are
   detected before the 90-day artifact expires.
 - A scheduled workflow refreshes `devenv.lock` and `flake.lock` every Wednesday
-  at 09:17 UTC, verifies their shared pins, and opens or updates one pull
-  request.
+  at 09:17 UTC and verifies their shared pins. The publisher uses a repository-scoped
+  Decider App token and verifies the returned PR author and exact head. Close an
+  existing legacy weekly PR authored by `github-actions[bot]` before rerunning
+  the updater on its reserved branch.
 - Weekly grouped Dependabot updates carry a seven-day cooldown. A narrow bot
   verifies the exact trusted author, repository, branch, title, and head SHA,
   enables protected-branch auto-merge while CI is pending, and explicitly
   enqueues a ready, revalidated exact head through the normal protected queue.
   Ordinary bot updates remain asynchronous.
-- Approved installer products publish their exact closures to Cachix. The
-  dedicated release workflow selects a semantic version through a protected
-  pull request, verifies the complete signed builder inventory and rescans vulnerabilities, fills a draft GitHub
-  release and makes the GitHub release
-  immutable. Rolling and versioned publication wait in the same non-canceling
-  queue so they do not build identical outputs concurrently. The next
-  development version passes through the same protection.
+- Cachix publication uses the signed `cachePublication` root scope. The separate
+  release workflow stages, attests, and publishes the ISO and SBOMs from an exact
+  qualified CI producer. Both routes require their own findings review and share
+  a publication queue.
 - Agent-created and automation pull requests are authored by the configured
   `cl-decider[bot]` App using a short-lived token scoped to this repository.
   Release and development-version preparation retain exact-head CI, independent
-  human review, and protected queue admission. Their automated version PRs carry
-  exactly the `VERSION` change. Never fall back to the maintainer's personal
-  session to create an agent PR; the maintainer must remain able to approve
-  independently.
-- `VERSION` records the current development release. The release workflow
-  changes it to the selected stable version and advances it to the next patch
-  development version after publication.
+  human review, and protected queue admission.
+- The release workflow reads the committed stable `VERSION` from the qualified
+  source. Update `VERSION` through protected review before qualification and
+  advance it through a separate PR after publication. See the [release guide](releases.md).
 
 See the [Packer reference](../modules/features/xcp-ng/template/_source/README.md) for the installer build and
 template-sealing contract.
@@ -177,13 +173,9 @@ later audits the actual source; older versions use the same copy. Reference
 pinning and external-action boundaries always validate the actual source.
 See [GitHub's self-repository reference documentation](https://github.blog/changelog/2026-07-30-reference-same-repository-actions-with-self-repository-syntax/).
 
-The current release workflow mints a short-lived repository-scoped Decider App
-installation token for version preparation and protected queue transport. Its
-client ID, private key, and public App ID are declared by the `decision-app`
-SecretSpec profile and resolved only at runtime. Native release preparation
-receives its queue credential as `MERGE_QUEUE_TOKEN`; the secret never enters
-Nix evaluation or derivations. See the [release guide](releases.md) for the
-handoff and [CI and security](ci-security.md) for live authority requirements.
+The `decision-app` SecretSpec profile declares the App client ID, private key,
+and public App ID. Automation resolves its scoped credentials at runtime. See
+[CI and security](ci-security.md) for live authority requirements.
 
 [Back to documentation](index.md)
 

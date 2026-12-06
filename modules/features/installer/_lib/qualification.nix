@@ -18,10 +18,12 @@
   initrdRecipe = pkgs.path + "/pkgs/build-support/kernel/make-initrd-ng.nix";
   # These adapters describe copied/generated code, whose output deliberately
   # drops references. Recipe drift needs a reviewed attribution update.
+  # NixOS 26.11 removes script initrd and U-Boot legacy paths and drops one
+  # GRUB module. The active x86_64 recipes retain the same store origins.
   supported =
     builtins.hashFile "sha256" isoRecipe
-    == "b20c923caca268694ceeff71aa844541219246625ee6feb30f9dc8af879e9490"
-    && builtins.hashFile "sha256" initrdRecipe == "ec121f81e6e3e6e7c7ae0f394fdd2191721130730f8d30afd162343d4adc4833";
+    == "37a1457a273d76f010c81dc6e57bbad5c4939e3a97524b0a99c5441dfbd5a4e0"
+    && builtins.hashFile "sha256" initrdRecipe == "576eb2c35a9d8d28cbc8b56fd1b45011433a1cb2475f2e54e3f52262c0dc2163";
   contents = builtins.fromJSON (builtins.unsafeDiscardStringContext c.system.build.initialRamdisk.contentsJSON);
   initrdSources = map (entry: builtins.appendContext entry.source (builtins.getContext c.system.build.initialRamdisk.contentsJSON)) contents;
   isoBindings =
@@ -96,7 +98,7 @@
     else "locked";
 in
   assert lib.assertMsg supported "Installer boot recipes changed: review copied native-code provenance";
-  assert lib.assertMsg (c.boot.initrd.systemd.enable && c.boot.initrd.prepend == [] && c.specialisation == {}) "Installer qualification supports systemd initrd without prepend archives or specialisations";
+  assert lib.assertMsg (c.boot.initrd.enable && c.boot.initrd.prepend == [] && c.specialisation == {}) "Installer qualification supports systemd initrd without prepend archives or specialisations";
   assert lib.assertMsg (pkgs.stdenv.hostPlatform.system == "x86_64-linux") "Installer boot attribution is x86_64-only"; {
     inherit roots;
     schema = 1;
@@ -119,7 +121,8 @@ in
         rootPasswordState = passwordState c.users.users.root;
         inherit (c.users) mutableUsers;
       };
-      systemdInitrd = c.boot.initrd.systemd.enable;
+      # The guarded NixOS recipe supports only the systemd initrd.
+      systemdInitrd = c.boot.initrd.enable;
       bootModes = {
         bios = c.isoImage.makeBiosBootable;
         efi = c.isoImage.makeEfiBootable;

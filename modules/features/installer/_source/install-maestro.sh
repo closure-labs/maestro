@@ -222,7 +222,7 @@ maestro_write_host_settings \
   "$MAESTRO_SETTINGS_FILE" \
   "/home/maestro/maestro" \
   "$timezone" \
-  "26.05" \
+  "26.11" \
   "$git_name" \
   "$git_email" \
   operator_keys

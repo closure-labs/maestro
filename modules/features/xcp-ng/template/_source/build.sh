@@ -67,8 +67,11 @@ command -v "$PACKER_BIN" >/dev/null 2>&1 || {
 }
 
 artifact_dir=
+revision_check_dir=
+packer_source_args=()
 cleanup() {
   [[ -z "$artifact_dir" ]] || rm -rf -- "$artifact_dir"
+  [[ -z "$revision_check_dir" ]] || rm -rf -- "$revision_check_dir"
   [[ -z ${bootstrap_dir:-} ]] || rm -rf -- "$bootstrap_dir"
 }
 trap cleanup EXIT
@@ -104,10 +107,41 @@ case "$INSTALLER_SOURCE" in
       printf 'Nix executable not found: %s\n' "$NIX_BIN" >&2
       exit 1
     }
+    checkout_root=$(git -C "$REPO_ROOT" rev-parse --show-toplevel)
+    checkout_revision=$(git -C "$checkout_root" rev-parse --verify HEAD)
+    checkout_status=$(git -C "$checkout_root" status --porcelain=v1 --untracked-files=all --ignore-submodules=none)
+    [[ -z "$checkout_status" ]] || {
+      printf 'INSTALLER_SOURCE=build requires a clean Maestro Git checkout.\n' >&2
+      exit 1
+    }
+    [[ -z "$REPO_REVISION" || "$REPO_REVISION" == "$checkout_revision" ]] || {
+      printf 'Requested revision differs from the local installer checkout HEAD %s.\n' "$checkout_revision" >&2
+      exit 1
+    }
+
+    remote_branch=$(git ls-remote --exit-code --refs -- "$REPO_URL" "refs/heads/$REPO_BRANCH")
+    remote_revision=${remote_branch%%$'\t'*}
+    if [[ "$remote_revision" != "$checkout_revision" ]]; then
+      [[ -n "$REPO_REVISION" ]] || {
+        printf 'Local installer checkout HEAD %s differs from remote branch %s (%s). Publish the checkout or select its published revision explicitly.\n' \
+          "$checkout_revision" "$REPO_BRANCH" "$remote_revision" >&2
+        exit 1
+      }
+      revision_check_dir=$(mktemp -d "${TMPDIR:-/tmp}/maestro-installer-revision.XXXXXX")
+      git -C "$revision_check_dir" init --quiet
+      if ! git -C "$revision_check_dir" fetch --quiet --no-tags --depth=1 -- "$REPO_URL" "$checkout_revision"; then
+        printf 'The installation repository cannot fetch the local installer checkout revision %s.\n' "$checkout_revision" >&2
+        exit 1
+      fi
+    fi
+    REPO_REVISION=$checkout_revision
+    packer_source_args=(-var "repo_branch=$REPO_BRANCH")
+    checkout_url=$(printf '%s' "$checkout_root" | "$JQ_BIN" -sRr '@uri | gsub("%2F"; "/")')
     installer_result=$(
       "$NIX_BIN" build \
-        "path:$REPO_ROOT#installer-iso" \
+        "git+file://$checkout_url?rev=$REPO_REVISION#installer-iso" \
         --accept-flake-config \
+        --no-write-lock-file \
         --no-link \
         --print-out-paths
     )
@@ -122,7 +156,7 @@ case "$INSTALLER_SOURCE" in
     ;;
 esac
 
-# Resolve a moving branch once, before the VM can erase a disk.
+# An explicitly selected ISO can still use the remote branch tip.
 if [[ -z "$REPO_REVISION" ]]; then
   REPO_REVISION=$(git ls-remote --exit-code "$REPO_URL" "refs/heads/$REPO_BRANCH" | awk '{print $1}')
 fi
@@ -143,12 +177,15 @@ installer_iso=$(realpath "$installer_iso")
 installer_sha256=$(sha256sum "$installer_iso" | awk '{print $1}')
 operator_key=$(realpath "$OPERATOR_PUBLIC_KEY_FILE")
 printf 'Installer ISO: %s\n' "$installer_iso"
+printf 'Installer ISO SHA-256: %s\n' "$installer_sha256"
+printf 'Installation source revision: %s\n' "$REPO_REVISION"
 
 cd "$PACKER_ROOT"
 "$PACKER_BIN" init .
 PKR_VAR_remote_password="$xcp_password" "$PACKER_BIN" build \
   -parallel-builds=1 \
   "$@" \
+  "${packer_source_args[@]}" \
   -var "iso_url=$installer_iso" \
   -var "iso_checksum=sha256:$installer_sha256" \
   -var "operator_public_key_file=$operator_key" \

@@ -1,0 +1,35 @@
+diff --git a/nix-meson-build-support/common/cxa-throw/interpose-cxa-throw.cc b/nix-meson-build-support/common/cxa-throw/interpose-cxa-throw.cc
+--- a/nix-meson-build-support/common/cxa-throw/interpose-cxa-throw.cc
++++ b/nix-meson-build-support/common/cxa-throw/interpose-cxa-throw.cc
+@@ -6,12 +6,30 @@
+ 
+ typedef void (*cxa_throw_type)(void *, std::type_info *, void (*)(void *));
+ 
++static cxa_throw_type lookup_cxa_throw()
++{
++    if (auto * orig = (cxa_throw_type) dlsym(RTLD_NEXT, "__cxa_throw"))
++        return orig;
++
++    // Transitive consumers can load the C++ ABI runtime ahead of libnixutil.
++    // Look up the symbol in that already-loaded runtime's own handle.
++    Dl_info runtime;
++    if (!dladdr(reinterpret_cast<void *>(&__cxxabiv1::__cxa_allocate_exception), &runtime))
++        return nullptr;
++    auto * handle = dlopen(runtime.dli_fname, RTLD_NOLOAD | RTLD_LAZY);
++    if (!handle)
++        return nullptr;
++    auto * orig = (cxa_throw_type) dlsym(handle, "__cxa_throw");
++    dlclose(handle);
++    return orig;
++}
++
+ extern "C" void __cxa_throw(void * exc, std::type_info * tinfo, void (*dest)(void *))
+ {
+     if (is_logic_error(tinfo))
+         abort_on_exception(exc, tinfo);
+ 
+-    static auto * orig = (cxa_throw_type) dlsym(RTLD_NEXT, "__cxa_throw");
++    static auto * orig = lookup_cxa_throw();
+     if (!orig)
+         abort();
+ 

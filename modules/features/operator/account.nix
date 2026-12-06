@@ -181,29 +181,10 @@
                 "d /home/${cfg.username}/.ssh 0700 ${cfg.username} users - -"
               ];
 
-              systemd.services.maestro-rebuild = {
-                description = "Apply a queued Maestro rebuild on boot";
-                wantedBy = ["multi-user.target"];
-                wants = ["network-online.target"];
-                after = ["network-online.target"];
-                unitConfig.ConditionPathExists = "/var/lib/maestro/rebuild-on-boot.env";
-                serviceConfig = {
-                  Type = "oneshot";
-                  User = "root";
-                };
-                script = ''
-                  set -euo pipefail
-                  queue_file=/var/lib/maestro/rebuild-on-boot.env
-                  # shellcheck source=/var/lib/maestro/rebuild-on-boot.env
-                  . "$queue_file"
-                  [ -n "''${repo_root:-}" ] || {
-                    echo "Queued Maestro rebuild is missing repo_root." >&2
-                    exit 1
-                  }
-                  MAESTRO_SYSTEM_ROOT="$repo_root" ${maestroctl}/bin/maestroctl apply
-                  rm -f "$queue_file"
-                '';
-              };
+              # Older recovery generations still have the checkout-based boot service.
+              system.activationScripts.maestroDiscardLegacyRebuild = ''
+                ${pkgs.coreutils}/bin/rm -f -- /var/lib/maestro/rebuild-on-boot.env
+              '';
             }
             (mkIf cfg.developmentMode {
               environment.systemPackages = with pkgs; [

@@ -82,13 +82,13 @@ prompt_yes_no() {
 prompt_rebuild_policy() {
   if prompt_yes_no "Rebuild now"; then
     "$MAESTRO_SYSTEM_ROOT/modules/features/operator/cli/_source/maestroctl.sh" apply
-    return 0
+    return
   fi
 
-  if prompt_yes_no "Queue rebuild for next boot"; then
-    maestro_schedule_rebuild_on_boot "$MAESTRO_SYSTEM_ROOT"
-    echo "Queued a rebuild for the next boot."
-    return 0
+  if prompt_yes_no "Build and stage a generation for next boot"; then
+    "$MAESTRO_SYSTEM_ROOT/modules/features/operator/cli/_source/maestroctl.sh" boot || return
+    echo "Staged the new generation for the next boot."
+    return
   fi
 
   echo "Skipped rebuild."
