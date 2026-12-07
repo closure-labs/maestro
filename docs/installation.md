@@ -57,10 +57,10 @@ When the build completes:
 
 Each clone creates fresh machine and SSH host identities. With Maestro's
 automatic XO TLS enabled, a newly sealed template also gives each clone a
-fresh HTTPS key and certificate. Older installer revisions with automatic TLS
-require fresh media to complete sealing. For templates already sealed before
-this cleanup was added, rebuild the template and rotate generated TLS keys on
-existing clones.
+fresh HTTPS key and certificate. XO also creates its own session secret on
+each clone when the operator has not supplied one. Rebuild templates sealed
+before these changes and check existing clones for shared identities before
+putting them into service.
 
 ## Build locally
 
@@ -87,17 +87,70 @@ select the installed source independently.
 
 ## Qualify an installation on XCP-ng
 
-Use a non-production XCP-ng pool or lab storage and network. Run this from a
-clean checkout of the candidate commit after its branch is available from the
-repository the guest will clone. The build creates a new UEFI VM and a disposable
-virtual disk. It runs `install-maestro` on that disk, verifies the installed
-guest twice across a reboot, and seals a lab template.
+Use a non-production XCP-ng pool or designated lab storage and DHCP network.
+Work from a clean checkout of the full candidate commit. The repository the
+guest will clone must serve that commit. The build creates a new UEFI VM and
+one disposable virtual disk, installs Maestro, checks the installed guest on
+two separate boots, and seals a lab template.
+
+### Select the installer
+
+For a source qualification, build the candidate's installer from the checkout.
 
 ```bash
-set -o pipefail
+set -euo pipefail
+test -z "$(git status --porcelain)"
 revision=$(git rev-parse --verify HEAD)
 evidence=$(mktemp -d "${TMPDIR:-/tmp}/maestro-install-qualification.XXXXXX")
-INSTALLER_SOURCE=build REPO_REVISION="$revision" \
+installer=(INSTALLER_SOURCE=build)
+```
+
+For a release, qualify the exact signed ISO selected for publication. In the
+same shell, set `run` and `attempt` to the protected-main CI producer in the
+[release procedure](releases.md#select-the-qualified-product). Verify the signed
+state before following its installer reference, then verify the downloaded
+inventory, including the ISO digest and attestations.
+
+```bash
+run=SIGNED_CI_RUN_ID
+attempt=SIGNED_CI_ATTEMPT
+export GITHUB_REPOSITORY=closure-labs/maestro
+
+gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+  | jq -e --arg revision "$revision" --argjson attempt "$attempt" '
+      .head_sha == $revision and .head_branch == "main" and
+      .run_attempt == $attempt and .conclusion == "success"
+    ' >/dev/null
+gh run download "$run" --repo "$GITHUB_REPOSITORY" \
+  --name maestro-qualification-state --dir "$evidence/state"
+state="$evidence/state/maestro-qualification-state.json"
+nix run --accept-flake-config .#maestro-ci-verify-state -- "$state" "$run"
+test "$(jq -er .source_commit "$state")" = "$revision"
+
+artifact_run=$(jq -er .artifact_run_id "$state")
+artifact_revision=$(jq -er .artifact_source_commit "$state")
+gh run download "$artifact_run" --repo "$GITHUB_REPOSITORY" \
+  --name maestro-installer --dir "$evidence/installer"
+nix run --accept-flake-config .#maestro-ci-verify-inventory -- \
+  "$evidence/installer" "$artifact_revision"
+jq -e --slurpfile selected "$state" '
+  .artifact_run_id == $selected[0].artifact_run_id and
+  .artifact_source_commit == $selected[0].artifact_source_commit and
+  .media_input == $selected[0].media_input and
+  .evidence_input == $selected[0].evidence_input
+' "$evidence/installer/maestro-qualification-state.json" >/dev/null
+installer=("INSTALLER_ISO=$evidence/installer/result-installer/iso/maestro-installer.iso")
+```
+
+Stop if the run, attempt, revision, or signed inventory does not match. When
+CI retained boot evidence, record the original executed-boot run, attempt, and
+revision alongside the selected CI producer. Compare the lab ISO SHA-256 with
+the ISO staged for publication before approving the release.
+
+### Install, boot and clone
+
+```bash
+env "${installer[@]}" REPO_REVISION="$revision" \
   nix run --accept-flake-config .#deploy-template -- \
   --host XCP_LAB_POOL_MASTER \
   --iso-sr "Lab ISO library" \
@@ -110,18 +163,22 @@ INSTALLER_SOURCE=build REPO_REVISION="$revision" \
   --operator-key ~/.ssh/id_ed25519.pub 2>&1 | tee "$evidence/install.log"
 ```
 
-Keep `install.log` with the qualification result. A pass requires the printed
-ISO SHA-256, the requested source revision, two `Maestro installed boot` lines
-with that revision and distinct boot IDs, and the NoCloud sealing success message.
+Keep `install.log` with the qualification result. A pass requires the ISO
+SHA-256, the exact source revision, two `Maestro installed boot` lines with
+that revision and distinct boot IDs, and the NoCloud sealing success message.
 The boot lines identify the running NixOS version, system closure, root
-filesystem, and EFI system partition. Each successful verification also checks
-SSH, Valkey, XO HTTPS, and the Xen guest agent. The hosted ISO boot check covers
-live media reachability.
+filesystem, and EFI system partition. Each boot also checks SSH, Valkey, XO
+HTTPS, and the Xen guest agent. The hosted ISO boot check covers live media
+reachability.
 
-For clone qualification, attach a NoCloud drive to a lab clone and run the
-[clone verifier](../modules/features/xcp-ng/template/_source/README.md#clone-validation).
-Record the template UUID and clone result beside the build log. Remove the lab
-template and its test clones when the qualification is finished.
+Boot two lab clones of the sealed template using NoCloud drives. Run the
+[clone checks](../modules/features/xcp-ng/template/_source/README.md#clone-validation)
+on each clone, then reboot and repeat them. For a fresh 26.11 installation,
+verify that NixOS and Home Manager both use state version `26.11`. Record the
+template and clone UUIDs, boot and identity comparison results, and the install
+log. Remove the lab template and test clones when qualification is complete.
+Use the [upgrade rehearsal](operations.md#upgrade-an-existing-appliance) to
+check the existing-appliance path.
 
 ## Bootstrap an existing NixOS VM
 

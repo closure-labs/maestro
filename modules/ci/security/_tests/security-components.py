@@ -22,10 +22,10 @@ def reject(call, message):
     raise AssertionError('ambiguous or incomplete package identity accepted')
 
 
-def component(ref, letter, output):
-    root = '/nix/store/' + letter * 32 + '-openssl-1.0.1'
-    return {'type': 'library', 'bom-ref': ref, 'name': 'openssl', 'version': '1.0.1',
-            'purl': 'pkg:nix/openssl@1.0.1', 'properties': [
+def component(ref, letter, output, *, name='openssl', version='1.0.1'):
+    root = '/nix/store/' + letter * 32 + f'-{name}-{version}'
+    return {'type': 'library', 'bom-ref': ref, 'name': name, 'version': version,
+            'purl': f'pkg:nix/{name}@{version}', 'properties': [
                 {'name': 'nix:output_path', 'value': root},
                 {'name': 'maestro:outputName', 'value': output}]}
 
@@ -63,4 +63,33 @@ with patch.object(normalizer.Path, 'exists', return_value=True), \
     reject(lambda: normalizer.security_result({'matches': []}, incomplete, audit, database, now, {}),
            'exact output coverage')
     assert normalizer.security_result({'matches': []}, sbom, audit, database, now, {})['status'] == 'complete'
+
+system_menu = component('menu:system', 'c', 'out', name='maestro-menu', version='0.7.0')
+installer_menu = component('menu:installer', 'd', 'out', name='maestro-menu', version='0.7.0')
+menu_roots = [menu['properties'][0]['value'] for menu in (system_menu, installer_menu)]
+rust_audit = {'vulnerabilities': {'list': [{
+    'advisory': {'id': 'RUSTSEC-2026-0001'}, 'package': {'name': 'serde_json', 'version': '1.0.154'},
+}]}}
+with patch.object(normalizer.Path, 'exists', lambda path: str(path) in menu_roots), \
+        patch.object(normalizer.Path, 'is_file', return_value=False), \
+        patch.object(normalizer.os, 'walk', side_effect=lambda root, **kw: [(root + '/bin', [], ['maestro-menu'])]):
+    menu_inventory = {'components': [installer_menu, system_menu]}
+    findings = normalizer.rust_observations(rust_audit, menu_inventory)
+    assert len(findings) == 1 and findings[0]['component'] == 'pkg:cargo/serde_json@1.0.154'
+    assert findings[0]['locations'] == [root + '/bin/maestro-menu' for root in menu_roots]
+    assert findings[0]['exposureBindings'] == [
+        {'location': location, 'outputName': 'out', 'relativePath': 'bin/maestro-menu'}
+        for location in findings[0]['locations']]
+
+    duplicate_menu = deepcopy(system_menu)
+    duplicate_menu['bom-ref'] = 'menu:system-alias'
+    menu_inventory['components'] = [system_menu, duplicate_menu, installer_menu]
+    assert normalizer.rust_observations(rust_audit, menu_inventory) == findings
+    duplicate_menu['properties'][1]['value'] = 'bin'
+    reject(lambda: normalizer.rust_observations(rust_audit, menu_inventory), 'conflicting RustSec')
+
+    missing_menu = component('menu:missing', 'f', 'out', name='maestro-menu', version='0.7.0')
+    reject(lambda: normalizer.rust_observations(rust_audit, {'components': [system_menu, missing_menu]}),
+           'shipped component location is unavailable')
+    reject(lambda: normalizer.rust_observations(rust_audit, {'components': []}), 'requires a shipped maestro-menu')
 print('Root package and multiple output scanner identity fixtures passed.')

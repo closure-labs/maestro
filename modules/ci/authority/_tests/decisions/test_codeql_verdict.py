@@ -82,6 +82,35 @@ class OrdinaryVerdictAPI(VerdictAPI):
         return super().__call__(endpoint)
 
 
+class StartupVerdictAPI(VerdictAPI):
+    JOBS = f'repos/{REPO}/actions/runs/42/attempts/1/jobs?per_page=100'
+
+    def __init__(self, *, event='pull_request', direct='queued', listed='queued'):
+        super().__init__()
+        self.runs[0].update(event=event, status=listed, conclusion=None)
+        self.detail = dict(self.runs[0], status=direct)
+        self.checks = []
+        for job in self.jobs:
+            job.update(status='queued', conclusion=None)
+        self.verdict_job = dict(id=101, name='Analyze (actions)', run_id=42, run_attempt=1,
+                                head_sha=HEAD, status='in_progress', conclusion=None)
+        self.jobs.append(self.verdict_job)
+        self.job_response = lambda: {'total_count': len(self.jobs), 'jobs': self.jobs}
+
+    def __call__(self, endpoint):
+        if endpoint == f'repos/{REPO}/actions/runs/42':
+            self.mutate(endpoint)
+            return copy.deepcopy(self.detail)
+        if endpoint == self.JOBS:
+            self.mutate(endpoint)
+            self.calls.append(endpoint)
+            return copy.deepcopy(self.job_response())
+        return super().__call__(endpoint)
+
+    def check_attempt(self):
+        return mod.check_attempt(self, REPO, HEAD, 42, 1, self.detail['event'])
+
+
 class Verdict(unittest.TestCase):
     def test_normal_approval_preserves_original_binding_across_equivalent_rerun(self):
         self.assertTrue(OrdinaryVerdictAPI().verify())
@@ -214,6 +243,82 @@ class Verdict(unittest.TestCase):
         self.assertEqual(result, {'run': 42, 'attempt': 1, 'authority': 'required'})
         self.assertEqual(api.checks, [])
 
+    def test_queued_workflow_can_acknowledge_the_exact_started_verdict_job(self):
+        for event, direct, listed in (
+            ('merge_group', 'queued', 'queued'),
+            ('pull_request', 'queued', 'in_progress'),
+            ('pull_request', 'in_progress', 'queued'),
+        ):
+            api = StartupVerdictAPI(event=event, direct=direct, listed=listed)
+            with self.subTest(event=event, direct=direct, listed=listed), mock.patch.object(
+                findings, 'evidence', side_effect=AssertionError('reports belong to the App')
+            ):
+                self.assertEqual(api.check_attempt(), {'run': 42, 'attempt': 1, 'authority': 'required'})
+                self.assertEqual(api.calls.count(api.JOBS), 2)
+                self.assertEqual(api.checks, [])
+                self.assertFalse(any('/artifacts?' in endpoint for endpoint in api.calls))
+                if listed == 'queued':
+                    with self.assertRaises(findings.AnalysisPending):
+                        findings.latest_attempt(api, REPO, HEAD, event)
+
+    def test_queued_workflow_rejects_missing_duplicate_and_malformed_job_inventory(self):
+        for change in ('wrong-job', 'duplicate', 'missing', 'truncated', 'boolean-count'):
+            api = StartupVerdictAPI()
+            if change == 'wrong-job':
+                api.verdict_job['name'] = 'Analyze (python)'
+            elif change == 'duplicate':
+                api.jobs.append(dict(api.verdict_job, id=102))
+            elif change == 'missing':
+                api.job_response = lambda: None
+            elif change == 'truncated':
+                api.job_response = lambda: {'total_count': len(api.jobs) + 1, 'jobs': api.jobs}
+            else:
+                api.job_response = lambda: {'total_count': True, 'jobs': [api.verdict_job]}
+            with self.subTest(change=change), self.assertRaises(findings.authority.AuthorityError):
+                api.check_attempt()
+
+    def test_queued_workflow_requires_an_explicit_null_conclusion(self):
+        api = StartupVerdictAPI(); del api.detail['conclusion']
+        with self.assertRaisesRegex(findings.authority.AuthorityError, 'lifecycle rejected: status=queued'):
+            api.check_attempt()
+
+    def test_queued_workflow_rejects_unstarted_or_wrong_identity_verdict_jobs(self):
+        for change in (
+            {'id': True}, {'id': '101'}, {'id': 0}, {'run_id': 43}, {'run_attempt': 2},
+            {'run_attempt': True}, {'head_sha': 'b' * 40}, {'status': 'queued'},
+            {'status': 'completed', 'conclusion': 'success'}, {'conclusion': 'cancelled'},
+        ):
+            api = StartupVerdictAPI(); api.verdict_job.update(change)
+            with self.subTest(change=change), self.assertRaises(findings.authority.AuthorityError):
+                api.check_attempt()
+        for field in ('id', 'conclusion'):
+            api = StartupVerdictAPI(); del api.verdict_job[field]
+            with self.subTest(missing=field), self.assertRaises(findings.authority.AuthorityError):
+                api.check_attempt()
+
+    def test_queued_workflow_rechecks_exact_attempt_and_live_job_after_authority_read(self):
+        for change in ('new-run', 'new-attempt', 'direct-attempt', 'cancelled-job'):
+            api = StartupVerdictAPI()
+            def mutate(endpoint):
+                if '/check-runs?' not in endpoint:
+                    return
+                if change == 'new-run':
+                    api.runs.append(dict(api.runs[0], id=43, status='queued'))
+                elif change == 'new-attempt':
+                    api.runs[0]['run_attempt'] = 2
+                elif change == 'direct-attempt':
+                    api.detail['run_attempt'] = 2
+                else:
+                    api.verdict_job.update(status='completed', conclusion='cancelled')
+            api.mutate = mutate
+            with self.subTest(change=change), self.assertRaises(findings.authority.AuthorityError):
+                api.check_attempt()
+
+    def test_started_verdict_job_does_not_release_stale_green_authority(self):
+        api = StartupVerdictAPI(); api.record['attempt'] = 2; api.publish()
+        with self.assertRaisesRegex(findings.authority.AuthorityError, 'stale authority success'):
+            api.check_attempt()
+
     def test_stale_green_cannot_release_the_required_actions_check(self):
         api = VerdictAPI(); api.record['run'] = 41; api.publish()
         with self.assertRaisesRegex(findings.authority.AuthorityError, 'stale authority success'):
@@ -245,6 +350,7 @@ class Verdict(unittest.TestCase):
     def test_current_run_identity_reports_only_mismatched_fields(self):
         for field, value, label in (('id', 99, 'id'), ('run_attempt', 2, 'attempt'),
                                     ('head_sha', 'b' * 40, 'head'), ('event', 'push', 'event'),
+                                    ('path', '.github/workflows/ci.yml', 'workflow'),
                                     ('repository', {'full_name': 'other/repo'}, 'repository')):
             with self.subTest(field=field):
                 api = VerdictAPI(); api.runs[0][field] = value
@@ -253,7 +359,8 @@ class Verdict(unittest.TestCase):
                     mod.check_attempt(api, REPO, HEAD, 42, 1, 'pull_request')
 
     def test_lifecycle_diagnostics_preserve_rejected_states(self):
-        for status, conclusion in [('queued', None), ('waiting', None), ('pending', None),
+        for status, conclusion in [('queued', 'failure'), ('in_progress', 'cancelled'),
+                                   ('waiting', None), ('pending', None),
                                    ('requested', None), ('completed', 'failure'),
                                    ('completed', 'timed_out'), ('completed', 'cancelled'),
                                    ('completed', 'neutral'), ('completed', 'skipped'),
