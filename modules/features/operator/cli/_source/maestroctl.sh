@@ -113,7 +113,7 @@ show_status() {
       maestro_render_status
       ;;
     --json)
-      "$MAESTRO_SYSTEM_ROOT/modules/features/operator/menu/_source/backend/state.sh" --json
+      "$BASH" "$MAESTRO_SYSTEM_ROOT/modules/features/operator/menu/_source/backend/state.sh" --json
       ;;
     --help|-h)
       printf 'Usage: maestroctl status [--json]\n'
