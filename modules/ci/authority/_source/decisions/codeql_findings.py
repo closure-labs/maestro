@@ -136,11 +136,16 @@ class AnalysisPending(authority.AuthorityError):
     """Incomplete scanner work leaves authority pending until the next event."""
 
 
-def scan_jobs(api, repository, run):
+def attempt_jobs(api, repository, run):
     value = api(f'repos/{repository}/actions/runs/{run["id"]}/attempts/{run["run_attempt"]}/jobs?per_page=100')
     jobs = value.get('jobs') if isinstance(value, dict) else None
     require(isinstance(jobs, list) and type(value.get('total_count')) is int
             and len(jobs) == value['total_count'] and len(jobs) <= 100, 'incomplete current-attempt job inventory')
+    return jobs
+
+
+def scan_jobs(api, repository, run):
+    jobs = attempt_jobs(api, repository, run)
     pending = False
     for language in LANGUAGES:
         name = 'Scan (actions)' if language == 'actions' else f'Analyze ({language})'
@@ -187,7 +192,7 @@ def enabled(api, repository, target):
     return trusted or candidate
 
 
-def latest_attempt(api, repository, sha, event):
+def latest_attempt_metadata(api, repository, sha, event):
     value = api(f'repos/{repository}/actions/workflows/codeql.yml/runs?head_sha={sha}&event={event}&per_page=100')
     runs = value.get('workflow_runs') if isinstance(value, dict) else None
     require(isinstance(runs, list) and type(value.get('total_count')) is int
@@ -200,6 +205,11 @@ def latest_attempt(api, repository, sha, event):
                 'analysis producer identity mismatch')
     run = max(runs, key=lambda item: item['id'])
     require(type(run.get('run_attempt')) is int and run['run_attempt'] > 0, 'invalid analysis attempt')
+    return run
+
+
+def latest_attempt(api, repository, sha, event):
+    run = latest_attempt_metadata(api, repository, sha, event)
     if run.get('status') in ('queued', 'waiting', 'pending'):
         raise AnalysisPending('CodeQL run has not started')
     require(run.get('status') == 'in_progress' or
