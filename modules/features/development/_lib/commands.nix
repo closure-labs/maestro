@@ -62,6 +62,14 @@ in {
     runtimeInputs = commonInputs;
     source = ../_source/open-update-pr.sh;
   };
+  open-staged-pr = mkCommand {
+    name = "open-staged-pr";
+    prefix = ''
+      export MAESTRO_OPEN_STAGED_PR_SOURCE=${../_source/open-staged-pr.py}
+    '';
+    runtimeInputs = [pkgs.python3 pkgs.gh];
+    source = ../_source/open-staged-pr.sh;
+  };
   prepare-xo-intake = mkCommand {
     name = "prepare-xo-intake";
     runtimeInputs = commonInputs ++ [pkgs.gnutar pkgs.diffutils commands.decision-handoff-fetch];

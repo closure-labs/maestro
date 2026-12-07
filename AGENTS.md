@@ -89,3 +89,12 @@ session when bot authentication is unavailable. Dale is currently the sole
 Super Admin and must remain able to approve these PRs independently; GitHub
 prevents a PR author from approving their own PR. Preserve actual commit
 attribution and keep approval, signing, and publication safeguards unchanged.
+
+Connected Codex Cloud environments may push an exact candidate to
+`codex/staging/<name>` and dispatch the protected `open-staged-pr.yml` workflow
+on `main`. This is the approved Cloud path for Decider PR authorship. Cloud
+staging and dispatch require repository Contents and Actions write access.
+Use the workstation Decider path with Workflows write for workflow changes.
+The Decider key remains in protected Actions and on the trusted workstation.
+The relay opens the PR and a human maintainer independently reviews the exact
+head. See [Cloud staging and review](docs/ci-security.md#codex-cloud-staging-and-review).

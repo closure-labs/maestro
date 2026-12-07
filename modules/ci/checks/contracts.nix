@@ -135,6 +135,7 @@
             automation:fix-hashes \
             automation:update-locks automation:validate-locks automation:open-lock-update-pr \
             automation:prepare-xo-intake automation:open-xo-intake-pr \
+            automation:validate-staged-pr automation:open-staged-pr \
             release:request release:signal release:pending release:continuation \
             release:prepare release:dispatch release:inventory release:verify \
             release:stage release:draft release:attestations release:publish release:advance; do
@@ -204,6 +205,7 @@
           bash ./modules/ci/graph/_tests/ci-helpers.sh
           bash ./modules/ci/checks/_tests/update-pr.sh
           bash ./modules/ci/checks/_tests/prepare-xo-intake.sh
+          PYTHONDONTWRITEBYTECODE=1 python3 ./modules/features/development/_tests/test_open_staged_pr.py
           bash ./modules/ci/graph/_tests/qualification-cache.sh
           bash ./modules/ci/checks/_tests/fix-nix-hashes.sh
           bash ./modules/ci/checks/_tests/ci-runtime-config.sh
