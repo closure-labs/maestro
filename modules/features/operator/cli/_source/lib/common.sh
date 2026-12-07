@@ -126,6 +126,26 @@ maestro_config_string() {
   return 1
 }
 
+maestro_read_bool_file() {
+  local key="$1"
+  local file="$2"
+  [ -f "$file" ] || return 1
+  sed -nE "s/^[[:space:]]*([A-Za-z0-9_.-]+\\.)?${key}[[:space:]]*=[[:space:]]*(lib\\.mkDefault[[:space:]]+)?(true|false)[[:space:]]*;.*$/\\3/p" "$file" | tail -n 1
+}
+
+maestro_config_bool() {
+  local key="$1"
+  local file value
+  for file in "$MAESTRO_MENU_FILE" "$MAESTRO_SETTINGS_FILE"; do
+    value="$(maestro_read_bool_file "$key" "$file" || true)"
+    if [ -n "$value" ]; then
+      printf '%s\n' "$value"
+      return 0
+    fi
+  done
+  printf 'false\n'
+}
+
 maestro_default_hostname() {
   maestro_config_string hostName || printf '%s\n' "$MAESTRO_DEFAULT_HOSTNAME"
 }

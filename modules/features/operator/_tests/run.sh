@@ -42,6 +42,38 @@ expected="$(
 )"
 assert_eq "$actual" "$expected"
 
+# The CLI and menu use the same development-mode defaults and overrides.
+development_fixture="$temporary/development-mode"
+mkdir -p "$development_fixture/host"
+ln -s "$TEST_ROOT/modules" "$development_fixture/modules"
+printf '{...}: {}\n' >"$development_fixture/host/settings.nix"
+printf '{...}: {}\n' >"$development_fixture/host/menu.nix"
+assert_development_mode() {
+  local cli="$TEST_ROOT/modules/features/operator/cli/_source/maestroctl.sh" actual
+  actual="$(MAESTRO_SYSTEM_ROOT="$development_fixture" bash "$cli" host development-mode status)"
+  assert_eq "$actual" "Development Mode for maestro: $1"
+  actual="$(MAESTRO_SYSTEM_ROOT="$development_fixture" bash "$cli" host show --json | jq -r .developmentMode)"
+  assert_eq "$actual" "$1"
+  actual="$(MAESTRO_SYSTEM_ROOT="$development_fixture" bash -c 'source "$1"; maestro_tui_development_mode' bash \
+    "$TEST_ROOT/modules/features/operator/menu/_source/backend/lib.sh")"
+  assert_eq "$actual" "$1"
+}
+assert_development_mode false
+cat >"$development_fixture/host/settings.nix" <<'EOF'
+{lib, ...}: {
+  maestro.operator.developmentMode = lib.mkDefault true;
+}
+EOF
+assert_development_mode true
+cat >"$development_fixture/host/menu.nix" <<'EOF'
+{...}: {
+  maestro.operator = {
+    developmentMode = false;
+  };
+}
+EOF
+assert_development_mode false
+
 # Staging must work in the current feature layout without removed root directories.
 mkdir -p "$temporary/managed/host" "$temporary/managed/modules/features/operator" "$temporary/managed/docs" "$temporary/managed/.tack"
 for file in AGENTS.md CHANGELOG.md README.md flake.lock flake.nix; do
@@ -949,7 +981,7 @@ EOF
 actual="$(
   MAESTRO_SYSTEM_ROOT="$temporary/generated" bash -c '
     source "'"$TEST_ROOT"'/modules/features/operator/menu/_source/backend/lib.sh"
-    maestro_tui_read_bool_file enableExtras "'"$temporary"'/default-options.nix"
+    maestro_read_bool_file enableExtras "'"$temporary"'/default-options.nix"
     maestro_tui_read_list_file sshKeys "'"$temporary"'/default-options.nix"
     maestro_tui_read_list_file extraSystemPackages "'"$temporary"'/default-options.nix"
   '

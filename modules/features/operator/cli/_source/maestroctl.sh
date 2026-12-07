@@ -126,7 +126,7 @@ show_status() {
 }
 
 host_show() {
-  local json=0 development=false
+  local json=0 development
   case "${1:-}" in
     "") ;;
     --json) json=1 ;;
@@ -139,11 +139,7 @@ host_show() {
       return 1
       ;;
   esac
-  development="$(
-    sed -nE 's/^[[:space:]]*developmentMode[[:space:]]*=[[:space:]]*(true|false)[[:space:]]*;.*/\1/p' \
-      "$MAESTRO_MENU_FILE" "$MAESTRO_SETTINGS_FILE" | head -n 1
-  )"
-  development="${development:-false}"
+  development="$(maestro_config_bool developmentMode)"
   if [ "$json" -eq 1 ]; then
     printf '{\n'
     printf '  "host": "maestro",\n'
@@ -171,14 +167,10 @@ host_show() {
 }
 
 host_development_mode() {
-  local mode="${1:-status}" value
+  local mode="${1:-status}"
   case "$mode" in
     status)
-      value="$(
-        sed -nE 's/^[[:space:]]*developmentMode[[:space:]]*=[[:space:]]*(true|false)[[:space:]]*;.*/\1/p' \
-          "$MAESTRO_MENU_FILE" "$MAESTRO_SETTINGS_FILE" | head -n 1
-      )"
-      printf 'Development Mode for maestro: %s\n' "${value:-false}"
+      printf 'Development Mode for maestro: %s\n' "$(maestro_config_bool developmentMode)"
       ;;
     on|enable|true)
       "$MAESTRO_SYSTEM_ROOT/modules/features/operator/menu/_source/backend/action.sh" set-development-mode true

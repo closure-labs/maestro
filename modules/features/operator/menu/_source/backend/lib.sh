@@ -23,14 +23,6 @@ maestro_tui_read_string_file() {
   sed -nE "s/^[[:space:]]*([A-Za-z0-9_.-]+\\.)?${key}[[:space:]]*=[[:space:]]*\"([^\"]*)\"[[:space:]]*;.*$/\\2/p" "$file" | tail -n 1
 }
 
-maestro_tui_read_bool_file() {
-  local key="$1"
-  local file="$2"
-
-  [ -f "$file" ] || return 1
-  sed -nE "s/^[[:space:]]*([A-Za-z0-9_.-]+\\.)?${key}[[:space:]]*=[[:space:]]*(lib\\.mkDefault[[:space:]]+)?(true|false)[[:space:]]*;.*$/\\3/p" "$file" | tail -n 1
-}
-
 maestro_tui_read_list_file() {
   local key="$1"
   local file="$2"
@@ -117,23 +109,6 @@ maestro_tui_first_string() {
   return 1
 }
 
-maestro_tui_first_bool() {
-  local key="$1"
-  shift
-  local file
-  local value
-
-  for file in "$@"; do
-    value="$(maestro_tui_read_bool_file "$key" "$file")"
-    if [ "$value" = "true" ] || [ "$value" = "false" ]; then
-      printf '%s\n' "$value"
-      return 0
-    fi
-  done
-
-  return 1
-}
-
 maestro_tui_hostname() {
   maestro_tui_first_string hostName "$(maestro_host_menu_file)" "$(maestro_host_settings_file)" \
     || printf '%s\n' "$MAESTRO_DEFAULT_HOSTNAME"
@@ -149,11 +124,11 @@ maestro_tui_timezone() {
 }
 
 maestro_tui_enable_extras() {
-  maestro_tui_first_bool enableExtras "$(maestro_host_menu_file)" "$(maestro_host_settings_file)" || printf '%s\n' false
+  maestro_config_bool enableExtras
 }
 
 maestro_tui_development_mode() {
-  maestro_tui_first_bool developmentMode "$(maestro_host_menu_file)" "$(maestro_host_settings_file)" || printf '%s\n' false
+  maestro_config_bool developmentMode
 }
 
 maestro_tui_ssh_keys() {
