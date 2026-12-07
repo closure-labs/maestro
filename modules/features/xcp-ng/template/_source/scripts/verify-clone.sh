@@ -26,6 +26,14 @@ assert_sshd_directive() {
   exit 1
 }
 
+if [[ "$#" -eq 1 && "$1" == --session-fingerprint ]]; then
+  exec /run/current-system/etc/maestro/xo-template-session --fingerprint
+fi
+if [[ "$#" -ne 0 ]]; then
+  printf 'Usage: verify-clone.sh [--session-fingerprint]\n' >&2
+  exit 1
+fi
+
 cloud-init status --wait --long
 test "$(cloud-id 2>/dev/null | tr '[:upper:]' '[:lower:]')" = nocloud
 

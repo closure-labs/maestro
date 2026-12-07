@@ -64,6 +64,17 @@
             export NODE_ENV=production
             exec ${cfg.package}/bin/xo-server "$@"
           '';
+          templateSession = pkgs.writeShellApplication {
+            name = "maestro-xo-template-session";
+            runtimeInputs = [pkgs.coreutils pkgs.jq];
+            text = ''
+              export MAESTRO_XO_AUTO_CONFIG=${lib.escapeShellArg "${cfg.home}/.config/xo-server/config.z-auto.json"}
+              ${builtins.readFile ./_source/template-session.sh}
+            '';
+          };
+          templateSessionAsXO = pkgs.writeShellScript "maestro-xo-template-session-as-xo" ''
+            exec ${lib.getExe' pkgs.util-linux "runuser"} -u ${lib.escapeShellArg cfg.user} -- ${lib.getExe templateSession} "$@"
+          '';
         in {
           config = mkIf cfg.enable {
             maestro.xo.internal.configFragments = configFragments;
@@ -101,7 +112,9 @@
               };
             };
 
-            environment.etc = renderedConfigFragments;
+            environment.etc =
+              renderedConfigFragments
+              // {"maestro/xo-template-session".source = templateSessionAsXO;};
 
             environment.systemPackages =
               [

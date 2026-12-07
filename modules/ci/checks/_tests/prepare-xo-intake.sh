@@ -46,15 +46,17 @@ EOF
 cat >"$temporary/bin/maestro-ci-decision-handoff-fetch" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $1 == --verify-intake && $3 == *-6.11.0 && $4 == "$XO_HANDOFF_REFERENCE" && $5 == "$XO_HANDOFF_SHA256" ]]
+[[ $# == 7 && $1 == --verify-intake && $3 == *-6.11.0 && $4 == "$XO_HANDOFF_REFERENCE" &&
+   $5 == "$XO_HANDOFF_SHA256" && $6 == "$XO_PUBLICATION_RUN" && $7 == "$XO_PUBLICATION_ATTEMPT" ]]
 [[ ${reject_handoff:-0} == 0 && $XO_AUTHORITY_TOKEN == fixture-reader ]]
 if [[ ${malformed_handoff:-0} == 1 ]]; then
   echo 'Login Succeeded'
 fi
-jq -n --arg rev "$(jq -r '."xo-nixpkg".rev' "$2")" --arg store "$3" --arg reference "$4" --arg sha "$5" '
+jq -n --arg rev "$(jq -r '."xo-nixpkg".rev' "$2")" --arg store "$3" --arg reference "$4" --arg sha "$5" \
+  --argjson run "${wrong_publication_run:-$6}" --argjson attempt "$7" '
   {schema: 1, mode: "official", repository: "closure-labs/xo-nixpkg", revision: $rev,
    channel: "xo-latest", storePath: $store, narHash: "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-   packet: {reference: $reference, sha256: $sha}}'
+   packet: {reference: $reference, sha256: $sha}, publication: {runId: $run, runAttempt: $attempt}}'
 EOF
 for executable in "$temporary/bin/"*; do
   sed -i "1c#!${BASH}" "$executable"
@@ -67,6 +69,25 @@ export candidate_rev=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 export XO_RELEASE_TAG=v0.10.3
 export XO_HANDOFF_SHA256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export XO_HANDOFF_REFERENCE="ghcr.io/closure-labs/xo-nixpkg-products@sha256:$XO_HANDOFF_SHA256"
+export XO_PUBLICATION_RUN=12345678901 XO_PUBLICATION_ATTEMPT=2
+
+if XO_PUBLICATION_RUN=0 bash "$command_file"; then
+  echo 'An invalid publication run was accepted.' >&2
+  exit 1
+fi
+git diff --exit-code HEAD
+
+if XO_PUBLICATION_ATTEMPT=-1 bash "$command_file"; then
+  echo 'An invalid publication attempt was accepted.' >&2
+  exit 1
+fi
+git diff --exit-code HEAD
+
+if wrong_publication_run=12345678902 bash "$command_file"; then
+  echo 'A mismatched publication run was accepted.' >&2
+  exit 1
+fi
+git diff --exit-code HEAD
 
 if reject_handoff=1 bash "$command_file"; then
   echo 'An unverified handoff was accepted.' >&2
@@ -96,3 +117,5 @@ bash "$command_file"
 [[ $(git diff --name-only) == "$(printf '%s\n%s' "$lock" "$handoff")" ]]
 [[ $(jq -r '."xo-nixpkg".rev' "$lock") == "$candidate_rev" ]]
 [[ $(jq -r '.revision' "$handoff") == "$candidate_rev" ]]
+jq -e --argjson run "$XO_PUBLICATION_RUN" --argjson attempt "$XO_PUBLICATION_ATTEMPT" \
+  '.publication == {runId: $run, runAttempt: $attempt}' "$handoff" >/dev/null
