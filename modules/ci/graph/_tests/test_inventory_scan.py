@@ -198,6 +198,21 @@ class Assembly(unittest.TestCase):
 
 
 class ConsolidatedWorkflow(unittest.TestCase):
+    def test_repository_only_verdict_downloads_the_same_run_graph_before_enforcement(self):
+        steps = json.loads(subprocess.check_output(['yq', '-o=json', '.jobs.verdict.steps', str(WORKFLOW)], text=True))
+        checkout = next(step for step in steps if step['name'] == 'Checkout')
+        download = next(step for step in steps if step.get('id') == 'repository_only_graph')
+        verdict = next(step for step in steps if step['name'] == 'Enforce the conditional CI graph')
+        self.assertLess(steps.index(download), steps.index(verdict))
+        self.assertEqual(download['with'], {'name': 'maestro-ci-graph', 'path': 'ci-graph'})
+        for expression in (download['if'], checkout['with']['fetch-depth']):
+            self.assertIn('pull_request', expression)
+            self.assertIn('merge_group', expression)
+            self.assertIn(".qualification.mode == 'skip'", expression)
+        self.assertIn("&& '0' || '1'", checkout['with']['fetch-depth'])
+        self.assertEqual(verdict['env']['CI_GRAPH_PLAN_SHA256'], '${{ needs.route.outputs.graph_sha256 }}')
+        self.assertEqual(verdict['env']['CI_PLAN'], '${{ needs.route.outputs.plan }}')
+
     def test_one_inventory_scan_and_final_export_with_real_scan_outcome(self):
         jobs = json.loads(subprocess.check_output(['yq', '-o=json', '.jobs', str(WORKFLOW)], text=True))
         self.assertNotIn('scan', jobs)
