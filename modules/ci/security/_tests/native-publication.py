@@ -88,7 +88,6 @@ class Publication(unittest.TestCase):
         raise AssertionError('Unexpected history/ledger/mutation endpoint '+path)
 
     def test_release_review_exposes_exact_original_media_and_version_without_authority(self):
-        import datetime as dt
         self.findings=[self.finding('critical')];bundle=self.bundle()
         bundle['receipt']['runAttempt']=1
         bundle['receipt']['bootOrigin']=dict(runId=8,runAttempt=2,revision='b'*40)
@@ -98,13 +97,12 @@ class Publication(unittest.TestCase):
         def api(path):
             calls.append(path)
             if path=='actions/runs/123':return dict(self.api(path),path=pub.risk.WORKFLOWS['release'])
-            if path.startswith('contents/VERSION?ref='):
-                return dict(encoding='base64',size=6,content='My4yLjAK')
             if path.startswith('actions/runs/8/artifacts?'):return dict(artifacts=[artifact])
             return self.api(path)
         with patch.dict(os.environ,self.env),patch.object(pub.native,'api',side_effect=api):
             result=pub.consume(bundle,self.policy_path,'review',review_operation='release')
-            self.assertEqual(result['releaseVersion'],'3.2.0');self.assertEqual(result['mediaArtifactId'],50)
+            self.assertEqual(result['releaseVersion'],(self.policy_root/'VERSION').read_text().strip())
+            self.assertEqual(result['mediaArtifactId'],50)
             self.assertEqual(result['mediaProducer'],bundle['receipt']['bootOrigin'])
             self.assertFalse(result['authorization']);self.assertFalse(result['publicationReady'])
             self.assertEqual(result['review']['context']['operation'],'release')
