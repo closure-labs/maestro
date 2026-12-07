@@ -98,15 +98,16 @@ def verify(api, repository, sha, run_id, attempt, event):
     return findings.review_snapshot(api, repository, record['pullRequest']) == record['reviewsSha256']
 
 
-def require_current_run(current, repository, sha, run_id, attempt, event):
+def require_current_run(current, repository, sha, run_id, attempt, event, *, allow_queued=False):
     """Keep identity and lifecycle failures distinguishable without logging API bodies."""
     findings.require(isinstance(current, dict), 'invalid verdict run response')
     source = current.get('repository')
     identities = {
-        'id': current.get('id') == run_id,
-        'attempt': current.get('run_attempt') == attempt,
+        'id': type(current.get('id')) is int and current['id'] == run_id,
+        'attempt': type(current.get('run_attempt')) is int and current['run_attempt'] == attempt,
         'head': current.get('head_sha') == sha,
         'event': current.get('event') == event,
+        'workflow': current.get('path') == findings.WORKFLOW,
         'repository': isinstance(source, dict) and source.get('full_name') == repository,
     }
     mismatches = ','.join(name for name, matches in identities.items() if not matches)
@@ -118,9 +119,31 @@ def require_current_run(current, repository, sha, run_id, attempt, event):
     safe_conclusion = conclusion if conclusion in ('success', 'failure', 'cancelled',
                                                   'timed_out', 'neutral', 'skipped',
                                                   'action_required', 'stale', 'startup_failure') else 'none-or-unknown'
-    findings.require(status in ('in_progress', 'completed')
-                     and (status != 'completed' or conclusion == 'success'),
+    findings.require((status == 'in_progress' and conclusion is None)
+                     or (status == 'completed' and conclusion == 'success')
+                     or (allow_queued and status == 'queued' and 'conclusion' in current and conclusion is None),
                      f'verdict run lifecycle rejected: status={safe_status}; conclusion={safe_conclusion}')
+
+
+def check_attempt_state(api, repository, sha, run_id, attempt, event):
+    current = api(f'repos/{repository}/actions/runs/{run_id}')
+    require_current_run(current, repository, sha, run_id, attempt, event, allow_queued=True)
+    latest = findings.latest_attempt_metadata(api, repository, sha, event)
+    findings.require((latest['id'], latest['run_attempt']) == (run_id, attempt), 'scan identity changed')
+    require_current_run(latest, repository, sha, run_id, attempt, event, allow_queued=True)
+    if any(run['status'] == 'queued' for run in (current, latest)):
+        # Under runner backlog GitHub can start the verdict while the workflow
+        # record still says queued. Only this read-only checkpoint uses job state.
+        matches = [job for job in findings.attempt_jobs(api, repository, latest)
+                   if isinstance(job, dict) and job.get('name') == 'Analyze (actions)']
+        findings.require(len(matches) == 1, 'expected one current-attempt verdict job')
+        job = matches[0]
+        findings.require(type(job.get('id')) is int and job['id'] > 0
+                         and type(job.get('run_id')) is int and job['run_id'] == run_id
+                         and type(job.get('run_attempt')) is int and job['run_attempt'] == attempt
+                         and job.get('head_sha') == sha, 'verdict job identity mismatch')
+        findings.require(job.get('status') == 'in_progress' and 'conclusion' in job and job['conclusion'] is None,
+                         'queued workflow has no running current-attempt verdict job')
 
 
 def check_attempt(api, repository, sha, run_id, attempt, event):
@@ -130,10 +153,7 @@ def check_attempt(api, repository, sha, run_id, attempt, event):
                      'invalid in-run verdict context')
     findings.require(event in ('pull_request', 'merge_group', 'push', 'schedule', 'workflow_dispatch'),
                      'unsupported verdict event')
-    current = api(f'repos/{repository}/actions/runs/{run_id}')
-    require_current_run(current, repository, sha, run_id, attempt, event)
-    latest = findings.latest_attempt(api, repository, sha, event)
-    findings.require((latest['id'], latest['run_attempt']) == (run_id, attempt), 'scan identity changed')
+    check_attempt_state(api, repository, sha, run_id, attempt, event)
     status = 'not-applicable'
     if event in ('pull_request', 'merge_group'):
         # This required Actions job starts before scanner jobs can finish. It
@@ -147,8 +167,7 @@ def check_attempt(api, repository, sha, run_id, attempt, event):
         status = 'current' if passing else 'required'
     else:
         findings.require(os.environ.get('GITHUB_REF') == 'refs/heads/main', 'protected main required')
-    final = findings.latest_attempt(api, repository, sha, event)
-    findings.require((final['id'], final['run_attempt']) == (run_id, attempt), 'analysis changed before verdict')
+    check_attempt_state(api, repository, sha, run_id, attempt, event)
     return {'run': run_id, 'attempt': attempt, 'authority': status}
 
 
