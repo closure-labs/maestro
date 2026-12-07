@@ -239,7 +239,8 @@ and recursive signature checks. An empty selector preserves the newest
 approved-product default for manual and scheduled runs.
 
 The checked `xo-handoff.json` binds an official upstream revision, profile,
-output/NAR identity, and immutable `xo-nixpkg-products` evidence packet. Maestro
+output/NAR identity, and immutable `xo-nixpkg-products` evidence packet. A native
+handoff also binds the protected XO publisher run and attempt. Maestro
 checks the candidate's original lockfile and handoff policy, the actual imported
 XO output, upstream live authority with a separately scoped token, and its own
 appliance admission. Upstream approval cannot accept downstream exposure.
@@ -248,12 +249,14 @@ they never claim official upstream provenance.
 
 To advance the official XO pin, run **Import an admitted XO release** on
 protected `main`. Supply the newest `xo-nixpkg` project release tag, the immutable
-published handoff OCI reference, and its descriptor SHA-256. The workflow
-resolves the tag through Tack, verifies the selected XO output against the
-upstream handoff and live admission, and opens a Decider PR containing the
-paired pin and handoff. Review the resulting appliance with normal CI and
-publication checks. If upstream observations have expired, obtain the refreshed
-handoff for the same product from xo-nixpkg before rerunning intake.
+published handoff OCI reference and descriptor SHA-256, and the successful XO
+`Publish reviewed products` run and attempt. The workflow resolves the tag
+through Tack and binds the selected output to the protected release request,
+fresh signed qualification, and the published cache and handoff receipts. It
+opens a Decider PR containing the paired pin and handoff. Review the resulting
+appliance with normal CI and publication checks. If upstream observations have
+expired, obtain the refreshed handoff for the same product from xo-nixpkg before
+rerunning intake.
 
 Historical recovery keeps the candidate-source packet as the immutable upstream
 product identity. A current protected `xo-handoff.json` may select a refreshed

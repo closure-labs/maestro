@@ -455,9 +455,14 @@ def scans(path, cfg, api=None, allow_expired=False):
 
 
 @diagnostics.measured('gatePhases', 'product')
-def product(path, cfg, scan, api=None):
+def product(path, cfg, scan, api=None, *, repository_secret_policy=None):
     value = load_json(path)
-    require(set(value).issubset({'schema', 'repository', 'revision', 'products', 'assets', 'roots', 'cachePublication'})
+    fields = {'schema', 'repository', 'revision', 'products', 'assets', 'roots', 'cachePublication'}
+    if repository_secret_policy is not None:
+        fields.add('repositorySecretPolicy')
+        require(value.get('repositorySecretPolicy') == scan.get('repositorySecretPolicy') == repository_secret_policy,
+                'Native XO qualification uses a different repository security policy')
+    require(set(value).issubset(fields)
             and type(value.get('schema')) is int and value['schema'] == 1 and value.get('repository') == cfg['repository']
             and value.get('revision') == scan['revision'], 'Invalid immutable product identity')
     require(isinstance(value.get('products'), dict) and value['products']
