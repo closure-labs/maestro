@@ -80,15 +80,15 @@ independently of the appliance source revision.
 3. The live installer requires explicit destructive confirmation, partitions
    only that single Packer disk, clones `maestro`, writes the operator key, and
    generates the hardware module.
-4. `nixos-install` installs `.#maestro`; the VM reboots twice while Packer verifies
-   cloud-init, Xen guest integration, Redis, XO, TLS, and SSH. Packer gives XO a
-   fixed four-minute startup grace period only on the installed system's first
-   boot; the second verification retries its endpoint immediately.
+4. `nixos-install` installs `.#maestro`. Packer verifies cloud-init, Xen guest
+   integration, Valkey, XO, TLS, and SSH on the first installed boot and again
+   after reboot. Packer gives XO a fixed four-minute startup grace period on
+   the first boot. The second verification retries its endpoint immediately.
 5. The final provisioner restores key-only SSH, commits generated host policy,
    removes obsolete Nix generations and store paths with `nh clean all`, and
-   removes build-time cloud-init state, machine identity, SSH host keys, and
-   the XO auto-generated HTTPS identity. The XenServer plugin marks the VM as
-   a native template.
+   removes build-time cloud-init state, machine identity, SSH host keys, the XO
+   auto-generated HTTPS identity, and the XO-generated session secret. The
+   XenServer plugin marks the VM as a native template.
 
 The installer is the only component that creates or formats partitions. The
 installed appliance continues to use `host/hardware-configuration.nix` as its
@@ -98,22 +98,50 @@ disk.
 
 ## Clone validation
 
-Create a VM from the template, attach a Xen Orchestra NoCloud config drive with
-an SSH key for `maestro`, and boot it. Then run:
+Create two VMs from the same sealed template. Attach a Xen Orchestra NoCloud
+config drive to each VM with an SSH key for `maestro`. Boot the clones,
+authenticate using the injected key, and run the verifier on each clone.
 
 ```bash
 sudo /home/maestro/maestro/modules/features/xcp-ng/template/_source/scripts/verify-clone.sh
 ```
 
-The check requires a NoCloud datasource, new machine and SSH identities,
-key-only SSH, healthy Redis/XO services, and a responding HTTPS endpoint.
-For automatic TLS, run it on two fresh clones of the same template and verify
-that their reported XO TLS public-key SHA-256 values differ. Rotate the
-automatically generated HTTPS keys on clones from templates sealed before
-Maestro cleared them. Operator-managed certificates remain under the
-operator's control. Sealing a revision with automatic TLS requires the
-generation's TLS cleanup helper. If selected media installs an older revision
-without that helper, qualify or build fresh media before retrying.
+The check requires a NoCloud datasource, machine and SSH identities, key-only
+SSH, healthy Valkey and XO services, and a responding HTTPS endpoint. Compare
+the machine IDs and SSH public host-key fingerprints locally. They must differ
+between clones. With automatic TLS, the reported XO TLS public-key SHA-256
+must also differ between clones. Reboot both clones, rerun the verifier, and
+confirm the identities are stable on each clone.
+
+For the default appliance, also check that each clone generated a unique XO
+session secret. Capture the fingerprints in a private terminal with command
+tracing disabled. Record only the comparison result in the lab evidence.
+
+```bash
+set +x
+set -euo pipefail
+session_fingerprint() {
+  ssh "$1" 'sudo /home/maestro/maestro/modules/features/xcp-ng/template/_source/scripts/verify-clone.sh --session-fingerprint'
+}
+first=$(session_fingerprint maestro@CLONE_A)
+second=$(session_fingerprint maestro@CLONE_B)
+[[ $first =~ ^[[:xdigit:]]{64}$ && $second =~ ^[[:xdigit:]]{64}$ && $first != "$second" ]]
+```
+
+After rebooting and verifying XO on both clones again, compare the new
+fingerprints with the previous ones before clearing the variables.
+
+```bash
+test "$(session_fingerprint maestro@CLONE_A)" = "$first"
+test "$(session_fingerprint maestro@CLONE_B)" = "$second"
+unset first second
+```
+
+Operator-managed certificates and session secrets follow the operator's own
+rotation policy. The session check requires a generated secret on default lab
+clones. Rebuild older templates and rotate any generated identities that were
+shared by their clones. If selected media predates the cleanup required by
+sealing, qualify or build fresh media.
 
 The installer and template use key-only SSH throughout. Each build creates a
 private Ed25519 key in a protected temporary directory on the builder. Packer
@@ -132,3 +160,6 @@ explicit full `REPO_REVISION` that the remote can serve. With
 `INSTALLER_ISO`, the install revision defaults to the remote branch tip and an
 explicit `REPO_REVISION` still takes precedence. Direct `install-maestro`
 calls require `--revision SHA`. Packer also supplies `--bootstrap-key FILE`.
+For release testing, follow the
+[exact signed ISO procedure](../../../../../docs/installation.md#select-the-installer)
+to verify the chosen CI artifact before passing it to Packer.
