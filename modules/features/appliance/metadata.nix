@@ -1,8 +1,8 @@
-{...}: {
+{lib, ...}: {
   perSystem = {pkgs, ...}: {
     packages.metadata = pkgs.stdenv.mkDerivation {
       pname = "maestro-metadata";
-      version = "3.1.0";
+      version = lib.removeSuffix "\n" (builtins.readFile ../../../VERSION);
       dontUnpack = true;
       dontBuild = true;
       installPhase = ''
