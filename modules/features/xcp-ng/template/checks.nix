@@ -28,11 +28,17 @@
         exportCommands = false;
         source = lib.fileset.toSource {
           root = ../../../..;
-          fileset = lib.fileset.unions [./_source ./_tests/tls-identity.sh ../../xo/_source/autocert.sh];
+          fileset = lib.fileset.unions [
+            ./_source
+            ./_tests
+            ../../xo/_source/autocert.sh
+            ../../xo/_source/template-session.sh
+          ];
         };
         command = ''
           ${lib.getExe packages.maestro-ci-packer-validate}
           bash ./modules/features/xcp-ng/template/_tests/tls-identity.sh
+          bash ./modules/features/xcp-ng/template/_tests/session-identity.sh
         '';
       };
     };
