@@ -9,7 +9,9 @@ import subprocess
 import tempfile
 import unittest
 
-VERDICT = Path(os.environ.get('MAESTRO_VERDICT_SOURCE', Path(__file__).parents[4] / 'modules/ci/checks/_source/verdict.sh'))
+ROOT = Path(__file__).parents[4]
+VERDICT = Path(os.environ.get('MAESTRO_VERDICT_SOURCE', ROOT / 'modules/ci/checks/_source/verdict.sh'))
+WORKFLOW = Path(os.environ.get('MAESTRO_CI_WORKFLOW', ROOT / '.github/workflows/ci.yml'))
 
 
 def route(mode):
@@ -21,6 +23,21 @@ def route(mode):
 
 
 class VerdictTests(unittest.TestCase):
+    def test_observational_steps_cannot_fail_the_required_verdict(self):
+        steps = json.loads(subprocess.check_output(
+            ['yq', '-o=json', '.jobs.verdict.steps', str(WORKFLOW)], text=True))
+        names = [step['name'] for step in steps]
+        enforcement = names.index('Enforce the conditional CI graph')
+        self.assertLess(names.index('Download complete graph result for verdict'), enforcement)
+        for step in steps[:enforcement + 1]:
+            with self.subTest(required=step['name']):
+                self.assertNotIn('continue-on-error', step)
+        diagnostics = steps[enforcement + 1:]
+        self.assertTrue(diagnostics)
+        for step in diagnostics:
+            with self.subTest(diagnostic=step['name']):
+                self.assertIs(step.get('continue-on-error'), True)
+
     def execute(self, mode='qualify-media', **changes):
         env = dict(os.environ, INCOMING_SECRET_RESULT='success', PREFLIGHT_RESULT='success',
                    ROUTE_RESULT='success', AUDIT_RESULT='success',
