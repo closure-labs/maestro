@@ -622,7 +622,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
+          fetch-depth: ${{ needs.route.result == 'success' && contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && fromJSON(needs.route.outputs.plan).qualification.mode == 'skip' && '0' || '1' }}
           persist-credentials: false
 
       - name: Set up Nix
@@ -634,6 +634,17 @@ jobs:
         with:
           name: maestro-ci-result
           path: .
+
+      - name: Download repository-only graph proof
+        if: >-
+          needs.route.result == 'success' &&
+          contains(fromJSON('["pull_request","merge_group"]'), github.event_name) &&
+          fromJSON(needs.route.outputs.plan).qualification.mode == 'skip'
+        id: repository_only_graph
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maestro-ci-graph
+          path: ci-graph
 
       - name: Enforce the conditional CI graph
         env:
@@ -668,7 +679,7 @@ jobs:
           name: maestro-audit-audit
           path: ci-observed/audit
       - name: Download graph diagnostics
-        if: always() && needs.route.result == 'success'
+        if: always() && needs.route.result == 'success' && steps.repository_only_graph.outcome != 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: maestro-ci-graph

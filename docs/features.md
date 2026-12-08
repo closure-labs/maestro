@@ -43,11 +43,13 @@ nix run .#maestro-ci-graph -- candidate.json --ownership
 
 CI evaluates immutable candidate/base source archives for PR, merge queue and
 main events. Unknown graph versions, absent base graphs and unmapped inputs
-require complete validation. Ordinary CI resolves evaluated qualification identities
-even for documentation-only changes; changed-path hints cannot authorize a skip.
-The explicit validation-only dispatch remains available. Target equality describes potential deterministic
-cache reuse; authenticated producer bindings, verifier/policy identity, current
-databases and live review authority remain separate obligations.
+require complete validation. An eligible same-repository PR or protected-main
+merge group can skip appliance and ISO qualification when the evaluated
+distribution, transport and policy identities match the protected base. The
+required verdict verifies the run-bound graph proof. A path hint cannot authorize
+this route. The explicit validation-only dispatch remains available. Product
+qualification still requires authenticated producer bindings, verifier and policy
+identity, current databases and live review authority.
 
 The current [CI maintainer guide](ci/README.md) describes the seven-job pipeline,
 manual controls and recovery. Complete audit and qualification execute in

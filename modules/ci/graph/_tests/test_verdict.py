@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -21,7 +22,7 @@ def route(mode):
 
 
 class VerdictTests(unittest.TestCase):
-    def execute(self, mode='qualify-media', **changes):
+    def execute(self, mode='qualify-media', *, graph=None, **changes):
         env = dict(os.environ, INCOMING_SECRET_RESULT='success', PREFLIGHT_RESULT='success',
                    ROUTE_RESULT='success', AUDIT_RESULT='success',
                    CI_PLAN=json.dumps(route(mode)),
@@ -34,6 +35,20 @@ class VerdictTests(unittest.TestCase):
                        GITHUB_EVENT_NAME='workflow_dispatch', VALIDATE_ONLY='true')
         env.update(changes)
         with tempfile.TemporaryDirectory() as work:
+            if graph is not None:
+                graph_dir = Path(work) / 'ci-graph'
+                graph_dir.mkdir()
+                manifest = b'{"schemaVersion":1}\n'
+                (graph_dir / 'plan.json').write_bytes(manifest)
+                (graph_dir / 'route.json').write_text(json.dumps(graph.get('route', route('skip'))))
+                if 'CI_GRAPH_PLAN_SHA256' not in changes:
+                    env['CI_GRAPH_PLAN_SHA256'] = hashlib.sha256(manifest).hexdigest()
+                verifier = Path(work) / 'maestro-ci-graph'
+                verifier.write_text(f'#!{shutil.which("bash")}\nset -e\n'
+                                    '[[ "$#" -eq 2 && "$1" == --verify-repository-only && "$2" == ci-graph ]]\n'
+                                    f'exit {graph.get("status", 0)}\n')
+                verifier.chmod(0o700)
+                env['PATH'] = work + os.pathsep + env['PATH']
             if 'CI_RESULT_SHA256' in changes and changes['CI_RESULT_SHA256'] != 'missing':
                 result = dict(schemaVersion=int(changes.get('RESULT_SCHEMA','2')),validationMode=changes.get('RESULT_VALIDATION_MODE','complete-audit'),
                     auditReferenceSha256=changes.get('RESULT_AUDIT_REFERENCE','e'*64),completeAuditSha256='f'*64,
@@ -78,6 +93,30 @@ class VerdictTests(unittest.TestCase):
         self.assertNotEqual(self.execute('skip', VALIDATE_ONLY='false'), 0)
         self.assertNotEqual(self.execute('skip', FORCE_BUILD='true'), 0)
         self.assertNotEqual(self.execute('skip', FORCE_ARTIFACT='true'), 0)
+
+    def test_incoming_repository_only_skip_requires_bound_graph_proof_and_all_audit_jobs(self):
+        for event in ('pull_request', 'merge_group'):
+            env = dict(GITHUB_EVENT_NAME=event, VALIDATE_ONLY='false')
+            with self.subTest(event=event):
+                self.assertEqual(self.execute('skip', graph={}, **env), 0)
+                self.assertNotEqual(self.execute('skip', **env), 0)
+                self.assertNotEqual(self.execute('skip', graph={'status': 1}, **env), 0)
+                self.assertNotEqual(self.execute('skip', graph={'route': route('reuse')}, **env), 0)
+                self.assertNotEqual(self.execute('skip', graph={}, CI_GRAPH_PLAN_SHA256='f' * 64, **env), 0)
+                for job in ('INCOMING_SECRET_RESULT', 'PREFLIGHT_RESULT', 'ROUTE_RESULT', 'AUDIT_RESULT'):
+                    self.assertNotEqual(self.execute('skip', graph={}, **{job: 'skipped'}, **env), 0)
+                for job in ('QUALIFICATION_RESULT', 'SCAN_RESULT', 'SECURITY_RESULT', 'SIGNING_RESULT'):
+                    self.assertNotEqual(self.execute('skip', graph={}, **{job: 'success'}, **env), 0)
+
+    def test_repository_only_graph_cannot_skip_forbidden_events_or_force_requests(self):
+        for overrides in ({'GITHUB_EVENT_NAME': 'push', 'GITHUB_REF': 'refs/heads/main'},
+                          {'GITHUB_EVENT_NAME': 'schedule'}, {'GITHUB_EVENT_NAME': 'workflow_dispatch'},
+                          {'FORCE_BUILD': 'true'}, {'FORCE_ARTIFACT': 'true'}):
+            env = dict(GITHUB_EVENT_NAME='pull_request', VALIDATE_ONLY='false')
+            env.update(overrides)
+            with self.subTest(overrides=overrides):
+                self.assertNotEqual(self.execute('skip', graph={}, **env), 0)
+        self.assertNotEqual(self.execute('skip', graph={}, GITHUB_EVENT_NAME='pull_request'), 0)
 
     def test_merge_queue_never_signs_and_main_requires_signing(self):
         self.assertEqual(self.execute(GITHUB_EVENT_NAME='merge_group', GITHUB_REF='refs/heads/gh-readonly-queue/main/pr-1'), 0)
