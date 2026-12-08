@@ -83,6 +83,32 @@ XO TOML key.
 
 See [Common tasks](common-tasks.md) for copyable examples.
 
+## Generation-owned XO configuration
+
+After importing a verified xo-nixpkg release with generation configuration
+support, enable `maestro.xo.generationConfig.enable` in `host/settings.nix` to
+bind XO configuration and plugin discovery to the active Nix generation. The
+service uses its packaged defaults and the generated config. A Nix generation
+switch restarts XO when that config changes. Packaged plugins and web assets
+come from the same package as the server.
+
+Before enabling this on an existing guest, inventory XO override filenames in
+`/etc/xo-server/`, the XO user's `.config/xo-server/` directory, and `.xo-server.*`
+files in XO's working directory and its parents. Move supported non-secret
+settings to their existing typed `maestro.xo` options or to
+`maestro.xo.generationConfig.extraConfig`. The existing listener, TLS, web,
+Valkey, and remote policy takes precedence. The generated session secret in
+`config.z-auto.json` is read as runtime state. For an operator-managed session
+secret, provision a private file readable by XO, set
+`maestro.xo.generationConfig.sessionSecretFile` to its absolute filename, and
+restart XO after rotating the file. Keep secret contents outside the Nix store.
+XO ignores `NODE_OPTIONS` and `NODE_PATH` in this mode. Continue to treat the
+operator-managed systemd runtime environment files as trusted service inputs.
+
+Check XO login and the packaged plugins, then verify a backup and file restore
+after activating the generation. Keep XO and Valkey state, logs, cache, TLS keys,
+and NoCloud provisioning on the appliance's existing writable paths.
+
 ## Native NixOS settings
 
 `host/settings.nix` can also set normal NixOS options. The checked-in defaults

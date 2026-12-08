@@ -92,11 +92,13 @@ Use `maestroctl apply --dry-run` to preview a configuration generation and
 
 ## Release highlights
 
-The next release, **3.2.0**, brings feature-owned configuration and an active CI
-graph that binds each job to the exact products and evidence it verifies.
-Complete validation, fresh security scans, and human publication approvals remain
-required. Delivery targets are Cachix and GitHub releases; Maestro no longer
-publishes new versions to FlakeHub.
+**3.3.0** moves Maestro to NixOS and Home Manager 26.11. An existing appliance
+keeps its compatibility settings when it upgrades. Deferred updates stage a
+specific NixOS generation for the next reboot, and official Xen Orchestra
+updates carry verified upstream publication evidence alongside the package pin.
+
+Follow the [upgrade procedure](docs/operations.md#upgrade-an-existing-appliance)
+to preserve local settings and prepare for recovery.
 
 See the [changelog](CHANGELOG.md) for the release notes and the
 [release guide](docs/releases.md) for preparation, staging, and approval.

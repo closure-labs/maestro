@@ -64,16 +64,6 @@ load_apply_state() {
   fi
 }
 
-load_boot_generation_state() {
-  rebuild_queued=false
-  local current_system next_system
-  current_system="$(readlink -e "${MAESTRO_CURRENT_SYSTEM:-/run/current-system}" || true)"
-  next_system="$(readlink -e "${MAESTRO_SYSTEM_PROFILE:-/nix/var/nix/profiles/system}" || true)"
-  if [ -n "$current_system" ] && [ -n "$next_system" ] && [ "$current_system" != "$next_system" ]; then
-    rebuild_queued=true
-  fi
-}
-
 load_upstream_state() {
   current_branch="$(git -C "$MAESTRO_SYSTEM_ROOT" branch --show-current 2>/dev/null || printf '')"
   upstream_branch=""
@@ -168,12 +158,13 @@ mapfile -t user_packages < <(maestro_tui_extra_user_packages)
 mapfile -t services < <(maestro_tui_enabled_services)
 load_apply_state
 load_upstream_state
-load_boot_generation_state
 load_memory_state
 load_storage_state
 load_network_state
 load_xoa_state
 
+runtime_status="$(maestro_runtime_status)"
+rebuild_queued="$(jq -r '.runningClosure != null and .selectedClosure != null and .runningClosure != .selectedClosure' <<<"$runtime_status")"
 dirty_count="$(maestro_tui_dirty_count)"
 current_head="$(git -C "$MAESTRO_SYSTEM_ROOT" rev-parse HEAD 2>/dev/null || printf '')"
 rebuild_needed=true
@@ -239,6 +230,7 @@ if [ "${1:-}" = "--json" ]; then
   fi
   printf '  "rebuildQueued": %s,\n' "$rebuild_queued"
   printf '  "rebuildNeeded": %s,\n' "$rebuild_needed"
+  printf '  "system": %s,\n' "$runtime_status"
   if [ "$last_apply_present" -eq 1 ]; then
     printf '  "lastApply": {\n'
     printf '    "result": %s,\n' "$(json_quote "$last_apply_result")"

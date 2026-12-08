@@ -378,12 +378,12 @@ maestro_service_exists() {
 }
 
 maestro_service_state() {
+  local state
   if ! maestro_service_exists "$1"; then
     printf 'unavailable\n'
-  elif systemctl is-active "$1" >/dev/null 2>&1; then
-    printf 'active\n'
   else
-    printf 'inactive\n'
+    state="$(systemctl show "$1" -p ActiveState --value 2>/dev/null || true)"
+    printf '%s\n' "${state:-unavailable}"
   fi
 }
 
@@ -398,16 +398,58 @@ maestro_redis_service_name() {
   printf 'redis-xo.service\n'
 }
 
+maestro_running_xo_package() {
+  local invocation package
+  [ "$1" = active ] || return 0
+  invocation="$(systemctl show xo-server.service -p InvocationID --value 2>/dev/null || true)"
+  [[ "$invocation" =~ ^[0-9a-f]{32}$ ]] || return 0
+
+  # Bind the marker to the running invocation, even if daemon-reload has
+  # already loaded unit settings for a different XO package.
+  package="$(readlink -- "${MAESTRO_XO_RUNTIME_DIR:-/run/xo-server}/package-$invocation" 2>/dev/null || true)"
+  if [[ "$package" =~ ^/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[0-9a-zA-Z+._?=-]+$ ]]; then
+    printf '%s\n' "$package"
+  fi
+}
+
+maestro_runtime_status() {
+  local booted running selected xo_state redis_unit
+  booted="$(readlink -e "${MAESTRO_BOOTED_SYSTEM:-/run/booted-system}" 2>/dev/null || true)"
+  running="$(readlink -e "${MAESTRO_CURRENT_SYSTEM:-/run/current-system}" 2>/dev/null || true)"
+  selected="$(readlink -e "${MAESTRO_SYSTEM_PROFILE:-/nix/var/nix/profiles/system}" 2>/dev/null || true)"
+  xo_state="$(maestro_service_state xo-server.service)"
+  redis_unit="$(maestro_redis_service_name)"
+
+  jq -cn --arg booted "$booted" --arg running "$running" --arg selected "$selected" \
+    --arg package "$(maestro_running_xo_package "$xo_state")" --arg xo "$xo_state" \
+    --arg redisUnit "$redis_unit" --arg redis "$(maestro_service_state "$redis_unit")" \
+    --arg xen "$(maestro_service_state xen-guest-agent.service)" '
+      def nullable: if . == "" then null else . end;
+      {
+        bootedClosure: ($booted | nullable),
+        runningClosure: ($running | nullable),
+        selectedClosure: ($selected | nullable),
+        runningXoPackage: ($package | nullable),
+        serviceStates: {"xo-server.service": $xo, ($redisUnit): $redis, "xen-guest-agent.service": $xen}
+      }
+    '
+}
+
 maestro_render_status() {
-  local redis dirty_count=0
-  redis="$(maestro_redis_service_name)"
+  local runtime dirty_count=0
+  runtime="$(maestro_runtime_status)"
   if maestro_require_git_repo >/dev/null 2>&1; then
     dirty_count="$(maestro_status_porcelain | wc -l | tr -d ' ')"
   fi
   printf 'Repo root: %s\n' "$MAESTRO_SYSTEM_ROOT"
   printf 'Target: maestro\n'
-  printf 'xo-server.service: %s\n' "$(maestro_service_state xo-server.service)"
-  printf '%s: %s\n' "$redis" "$(maestro_service_state "$redis")"
+  jq -r '
+    "Booted closure: \(.bootedClosure // "unavailable")",
+    "Running closure: \(.runningClosure // "unavailable")",
+    "Selected closure: \(.selectedClosure // "unavailable")",
+    "Running XO package: \(.runningXoPackage // "unavailable")",
+    (.serviceStates | to_entries[] | "\(.key): \(.value)")
+  ' <<<"$runtime"
   if [ "$dirty_count" -eq 0 ]; then
     printf 'Git state: clean\n'
   else

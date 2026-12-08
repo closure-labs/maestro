@@ -25,6 +25,9 @@ pub=release.publication
 class ReleaseStage(unittest.TestCase):
     def setUp(self):
         self.case=fixture.Publication();self.case.setUp();self.addCleanup(self.case.doCleanups)
+        # This synthetic product and its default protected policy both use
+        # v3.2.0. Match the mock API's protected bytes to that fixture revision.
+        (self.case.policy_root/'VERSION').write_text('3.2.0\n')
         self.root=self.case.case.root;self.bundle=self.case.bundle()
         self.iso=self.root/'input.iso';self.iso.write_bytes(b'bounded fixture ISO\x00'*100)
         digest=pub.native.file_hash(self.iso)
@@ -46,7 +49,6 @@ class ReleaseStage(unittest.TestCase):
             return dict(self.case.api(path),path=pub.risk.WORKFLOWS['release'])
         if path=='collaborators/human/permission' and getattr(self,'revoked',False):
             return dict(self.case.api(path),permission='read')
-        if path.startswith('contents/VERSION?ref='):return dict(encoding='base64',size=6,content='My4yLjAK')
         return self.case.api(path)
     def execute(self,args,**kwargs):
         self.calls.append('split')
@@ -146,16 +148,27 @@ class ReleaseStage(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_older_product_uses_its_version_and_the_explicit_current_policy(self):
-        policy_revision='e'*40;self.bundle['receipt']['policyRevision']=policy_revision;observed=[];original_api=self.api
+        policy_revision='e'*40
+        self.bundle['receipt']['policyRevision']=policy_revision
+        product_version_path='contents/VERSION?ref='+fixture.fixture.SHA
+        product_version=self.api(product_version_path)
+        (self.case.policy_root/'VERSION').write_text('4.0.0\n')
+        self.qualification_findings()
+        self.env['GITHUB_SHA']=policy_revision
+        observed=[];original_api=self.api
         def api(path):
             observed.append(path)
             if path=='git/ref/heads/main':return dict(object=dict(sha=policy_revision))
+            if path=='actions/runs/123':return dict(original_api(path),head_sha=policy_revision)
+            if path==product_version_path:return product_version
             return original_api(path)
         with patch.object(self,'api',side_effect=api):
-            result=self.stage(final_iso=self.root/'maestro-v3.2.0.iso')
+            result=self.stage(qualification_only=True,final_iso=self.root/'maestro-v3.2.0.iso')
         self.assertEqual(result['sourceRevision'],fixture.fixture.SHA)
         self.assertEqual(result['policyRevision'],policy_revision)
-        self.assertIn('contents/VERSION?ref='+fixture.fixture.SHA,observed)
+        self.assertEqual(result['version'],'3.2.0')
+        self.assertIn(product_version_path,observed)
+        self.assertIn('contents/VERSION?ref='+policy_revision,observed)
         self.assertIn('contents/'+pub.POLICY+'?ref='+policy_revision,observed)
         self.assertFalse(result['authorization']);self.assertFalse(result['publicationReady'])
 
