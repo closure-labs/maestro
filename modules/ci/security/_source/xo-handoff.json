@@ -1,17 +1,17 @@
 {
   "channel": "xo-latest",
   "mode": "official",
-  "narHash": "sha256-AhGs78omRBzas7dpPRWnAVxMh0xKZ8BBBnD4Y7Ieu8Q=",
+  "narHash": "sha256-mzs3liNCY5ChXogqriu1FZmcH4Fy8lXqxpvPrR4Ug1g=",
   "packet": {
-    "reference": "ghcr.io/closure-labs/xo-nixpkg-products@sha256:98afba9d81f2ddafabd81cb579dfd4e4b22df0ba8c2a6ccefc14965b552e6f7d",
-    "sha256": "2b57d83483257621533e8fa73a798df5e41044d180af5103ee08e4765dd3b351"
+    "reference": "ghcr.io/closure-labs/xo-nixpkg-products@sha256:82c0b16cb19cccb8b6f3dd1f837b6fc144bb8ad3f5c00377587385d93bade6a9",
+    "sha256": "885a54b6415846036d5f6ed24e5d5b08f8850a1dcdae1b821e6820028b32a837"
   },
   "publication": {
     "runAttempt": 1,
-    "runId": 47590658985
+    "runId": 47895994895
   },
   "repository": "closure-labs/xo-nixpkg",
-  "revision": "15239f19b6bd9540a6ac230df0fc5d3a8b8eec19",
+  "revision": "b7e3ed25496035880b82e0c4acd3685d37c5de63",
   "schema": 1,
-  "storePath": "/nix/store/8hja8h8727f8mrsgjl11bkplhdmmpwq0-xen-orchestra-ce-6.11.0"
+  "storePath": "/nix/store/x120rcksy5hsvf534hwdf7gxrkw3lrbf-xen-orchestra-ce-6.11.0"
 }
