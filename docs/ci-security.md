@@ -112,6 +112,41 @@ Daily audits rescan retained products and compare live repository policy.
 One health issue reports audits missing for 36 hours or human decisions pending
 for 72 hours. Those thresholds never approve or reject a release.
 
+## Codex Cloud staging and review
+
+Connected Codex Cloud environments may stage a commit in `closure-labs/maestro`
+and use the protected relay to request a Decider-authored PR. Once the workflow
+is on `main`, push the candidate and dispatch with its exact tip SHA.
+
+```bash
+stage_branch=codex/staging/example-change
+stage_sha=$(git rev-parse HEAD)
+git push origin "HEAD:refs/heads/$stage_branch"
+gh workflow run open-staged-pr.yml --repo closure-labs/maestro --ref main \
+  --raw-field "stage_branch=$stage_branch" \
+  --raw-field "stage_sha=$stage_sha" \
+  --raw-field 'title=Summarize the proposed change'
+```
+
+The workflow checks Git metadata without checking out or executing the staged
+code. It verifies that the staged history preserves the protected workflow
+definitions, then uses the existing Decider secret to mint a Maestro-only
+Contents and Pull requests writer. The run summary links the verified PR.
+Retrying the same SHA returns its existing PR, including a closed or merged one.
+Rebase onto current `main` if the workflow definitions have changed since staging.
+
+Cloud needs repository-scoped Contents and Actions write access. Actions write
+applies across the repository. Workflow-file changes use the workstation path
+with Workflows write access. The Decider key stays in Actions and on the trusted
+workstation for bootstrap.
+
+The GitHub PR author is `cl-decider[bot]`. A current eligible human maintainer
+submits a native `APPROVED` review on the exact head, including when that human
+staged the source commit. Staging or dispatch confers no review, findings, or
+publication authority. The separate [sole-maintainer code review](native-cutover/sole-maintainer-review.md)
+applies to eligible personally authored code PRs. Native CI and the merge queue
+remain required for relay PRs.
+
 ## Explicit concurrent security decision recovery
 
 Ordinary admission and reconciliation still reject concurrent active security
