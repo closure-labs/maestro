@@ -16,11 +16,11 @@
     "type": "github",
     "owner": "closure-labs",
     "repo": "xo-nixpkg",
-    "rev": "babe6be544d312772f83d6fd937b8f347c27cfd4",
-    "narHash": "sha256-oADudM0KgBe5aKsLhep6Iryl7KEe5+CJ9V+g52b++4c=",
-    "lastModified": 1796079604,
+    "rev": "b7e3ed25496035880b82e0c4acd3685d37c5de63",
+    "narHash": "sha256-a9GhLfgv42XudfR0tW6S2KU4Nu2HBX9m8Vag6t7Og6k=",
+    "lastModified": 1796658132,
     "public": true,
-    "tag": "v0.10.3",
-    "version": "0.10.3"
+    "tag": "v0.10.6",
+    "version": "0.10.6"
   }
 }

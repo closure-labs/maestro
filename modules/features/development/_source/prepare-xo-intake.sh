@@ -6,10 +6,15 @@ set -euo pipefail
 : "${XO_RELEASE_TAG:?Set the exact xo-nixpkg project tag}"
 : "${XO_HANDOFF_REFERENCE:?Set the immutable upstream handoff reference}"
 : "${XO_HANDOFF_SHA256:?Set the upstream handoff descriptor SHA-256}"
+: "${XO_PUBLICATION_RUN:?Set the upstream publication run ID}"
+: "${XO_PUBLICATION_ATTEMPT:?Set the successful upstream publication attempt}"
 : "${XO_AUTHORITY_TOKEN:?Set the repository-scoped upstream reader token}"
 [[ $XO_RELEASE_TAG =~ ^v0\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected an xo-nixpkg project tag v0.X.Y.' >&2; exit 2; }
 [[ $XO_HANDOFF_REFERENCE =~ ^ghcr\.io/closure-labs/xo-nixpkg-products@sha256:[0-9a-f]{64}$ &&
    $XO_HANDOFF_SHA256 =~ ^[0-9a-f]{64}$ ]] || { echo 'Expected an immutable upstream handoff and its descriptor SHA-256.' >&2; exit 2; }
+[[ $XO_PUBLICATION_RUN =~ ^[1-9][0-9]*$ && $XO_PUBLICATION_ATTEMPT =~ ^[1-9][0-9]*$ ]] || {
+  echo 'Expected the exact successful upstream publication run and attempt.' >&2; exit 2;
+}
 
 cd "${MAESTRO_SYSTEM_ROOT:-$(git rev-parse --show-toplevel)}"
 lock=.tack/pins.lock.json
@@ -46,13 +51,15 @@ GH_TOKEN="$XO_AUTHORITY_TOKEN" gh api "repos/closure-labs/xo-nixpkg/commits/refs
 store_path=$("${public_nix[@]}" eval --accept-flake-config --no-write-lock-file --raw \
   "path:$temporary/candidate#packages.x86_64-linux.xen-orchestra-ce.outPath")
 maestro-ci-decision-handoff-fetch --verify-intake "$candidate_lock" "$store_path" \
-  "$XO_HANDOFF_REFERENCE" "$XO_HANDOFF_SHA256" >"$temporary/candidate/$handoff"
+  "$XO_HANDOFF_REFERENCE" "$XO_HANDOFF_SHA256" "$XO_PUBLICATION_RUN" \
+  "$XO_PUBLICATION_ATTEMPT" >"$temporary/candidate/$handoff"
 jq -e --arg rev "$revision" --arg store "$store_path" \
-  --arg reference "$XO_HANDOFF_REFERENCE" --arg sha "$XO_HANDOFF_SHA256" '
+  --arg reference "$XO_HANDOFF_REFERENCE" --arg sha "$XO_HANDOFF_SHA256" \
+  --argjson run "$XO_PUBLICATION_RUN" --argjson attempt "$XO_PUBLICATION_ATTEMPT" '
   .schema == 1 and .mode == "official" and .repository == "closure-labs/xo-nixpkg" and
   .revision == $rev and .channel == "xo-latest" and .storePath == $store and
   (.narHash | test("^sha256-[A-Za-z0-9+/]{43}=$")) and
-  .packet == {reference: $reference, sha256: $sha}
+  .packet == {reference: $reference, sha256: $sha} and .publication == {runId: $run, runAttempt: $attempt}
 ' "$temporary/candidate/$handoff" >/dev/null
 
 # Apply both verified files in one patch. Git rejects the complete patch if

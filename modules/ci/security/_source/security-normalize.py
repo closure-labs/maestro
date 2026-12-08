@@ -216,17 +216,24 @@ def rust_observations(audit, sbom):
     if not entries:
         return []
     menus = [c for c in inventory_components(sbom) if c.get("name") == "maestro-menu"]
-    if len(menus) != 1:
-        raise ValueError("RustSec requires the exact shipped maestro-menu component")
-    locations = component_locations(menus[0])
-    bindings = exposure_bindings(menus[0], locations, sbom)
-    from cvss import CVSS3, CVSS4
+    if not menus:
+        raise ValueError("RustSec requires a shipped maestro-menu component")
+    # The installer and installed system can ship distinct builds of the menu.
+    bindings_by_location = {}
+    for menu in menus:
+        for binding in exposure_bindings(menu, component_locations(menu), sbom):
+            location = binding["location"]
+            if bindings_by_location.setdefault(location, binding) != binding:
+                raise ValueError("conflicting RustSec shipped file bindings")
+    locations = sorted(bindings_by_location)
+    bindings = [bindings_by_location[location] for location in locations]
     result = []
     for entry in entries:
         advisory, package = entry["advisory"], entry["package"]
         vector = advisory.get("cvss")
         severity, score = "Unknown", None
         if vector:
+            from cvss import CVSS3, CVSS4
             calculator = CVSS4(vector) if vector.startswith("CVSS:4.") else CVSS3(vector)
             score = float(calculator.scores()[0])
             severity = calculator.severities()[0].title()

@@ -21,6 +21,9 @@ correspond to published GitHub tags.
 
 ### Fixed
 
+- Verify the running CodeQL verdict job when GitHub still reports its workflow
+  as queued, preserving exact-attempt scanner and review requirements.
+
 - Generate the operator management CIDR policy during installation and clear
   generated XO TLS keys when sealing templates so clones receive distinct keys.
 
