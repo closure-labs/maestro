@@ -60,7 +60,7 @@ if [[ $base =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$base^{commit}"; then
       printf 'null\n' >"$output/base.json"
     fi
   fi
-  git diff --name-only "$base" "$candidate" >"$output/changed-inputs.txt"
+  git diff --no-ext-diff --no-renames --name-only "$base" "$candidate" -- >"$output/changed-inputs.txt"
   args+=(--base-revision "$base" --changed-inputs "$output/changed-inputs.txt")
 fi
 [[ ${FORCE_BUILD:-false} != true ]] || args+=(--force)
@@ -68,6 +68,10 @@ fi
 if [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${VALIDATE_ONLY:-false} == true &&
       ${FORCE_BUILD:-false} != true && ${FORCE_ARTIFACT:-false} != true ]]; then
   args+=(--validate-only)
+fi
+if [[ ${GITHUB_EVENT_NAME:-} =~ ^(pull_request|merge_group)$ &&
+      ${FORCE_BUILD:-false} != true && ${FORCE_ARTIFACT:-false} != true && ${GRAPH_FORK:-false} != true ]]; then
+  args+=(--allow-repository-only)
 fi
 if [[ $reused_graph == true ]]; then
   args+=(--derivations "$output/derivations.json")
@@ -80,6 +84,9 @@ elif [[ $(jq -r '.schemaVersion // 0' "$output/candidate.json") == 1 ]]; then
   args+=(--derivations "$output/derivations.json")
 fi
 maestro-ci-graph "$output/candidate.json" --revision "$candidate" "${args[@]}" >"$output/plan.json"
+if jq -e '.repositoryOnly != null' "$output/plan.json" >/dev/null; then
+  rm -f -- maestro-qualification-state.json
+fi
 if [[ $(jq -r '.completeQualificationRequired' "$output/plan.json") == true ]] &&
    ! jq -e '.schema_version == 4 and .qualification.required == true and
      .qualification.mode == "qualify-media" and .retained_evidence == null' "$output/route.json" >/dev/null; then
@@ -117,6 +124,9 @@ jq -n --argjson elapsedSeconds "$(( $(date +%s) - started ))" \
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
   {
     printf '### CI derivation comparison (%s)\n\n' "$(jq -r .mode "$output/plan.json")"
+    if jq -e '.repositoryOnly != null' "$output/plan.json" >/dev/null; then
+      printf 'Repository-only validation selected. Appliance, installer, and qualification policy identities match the captured base.\n\n'
+    fi
     jq -r '"Candidate: `\(.candidateRevision)`\n\nBase: `\(.baseRevision)`\n\nChanged derivations: \(.changedDerivations|length); equal derivations: \(.equalDerivations|length). All twenty audit obligations remain required. Equality alone grants no evidence reuse.\n\nFallback reasons: \(.fallbackReasons|join(", "))\n"' "$output/plan.json"
     printf '\nChanged inputs:\n\n'
     jq -r '.changedInputs[]? | "- `\(.)`"' "$output/plan.json"

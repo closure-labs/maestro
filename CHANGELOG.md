@@ -40,6 +40,10 @@ correspond to published GitHub tags.
   preflight to pass before starting the repository audit or appliance
   qualification.
 
+- Skip appliance and ISO qualification for eligible PRs and merge groups when
+  the evaluated product and qualification policy match the base. Keep all
+  repository checks and verify the graph proof in the required verdict.
+
 - Run the independent public consumer check after completed stable-release
   publication and cache repairs for the shipped product.
 

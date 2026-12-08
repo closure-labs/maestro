@@ -58,11 +58,7 @@ in {
   };
   verdict = mkCommand {
     name = "verdict";
-    runtimeInputs = with pkgs; [
-      bash
-      coreutils
-      jq
-    ];
+    runtimeInputs = [pkgs.bash pkgs.coreutils pkgs.jq commands.graph];
     source = ../_source/verdict.sh;
   };
 }

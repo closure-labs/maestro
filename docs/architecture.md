@@ -58,13 +58,16 @@ The organization audit App requests repository-scoped Administration read
 access; the policy endpoints do not require Contents permission.
 The work router combines source classification and immutable artifact reuse
 into one versioned JSON plan consumed by later jobs and the required verdict.
-Changed-path classification is diagnostic. Every ordinary CI candidate resolves
-exact evaluated qualification identities and authenticated prior evidence;
-paths alone never drop media, scan or boot obligations. The explicit
-validation-only dispatch remains available. Immutable candidate/base graph
-comparison actively drives bound native scheduling after hosted acceptance,
-with all twenty repository audit obligations retained. Unknown graph inputs or
-incompatible retained bindings require complete qualification.
+CI evaluates immutable candidate and base graphs. Same-repository PRs to
+`main` and protected-main merge groups can run repository checks alone when
+the graph proves that their product outputs and qualification policy are
+identical to the base. The required verdict verifies this proof against the
+current event. Path classification alone cannot waive qualification. All twenty
+repository audit obligations, incoming secret scanning, CodeQL and maintainer
+authority still apply. Changes to the planner, verdict, or their workflow setup
+use the normal qualification route. Protected-main pushes continue to use the
+native product qualification and signing routes. The explicit validation-only
+dispatch remains available.
 Independent repository checks and build work follow planning; ISO, inventory,
 boot, native scans, verification and protected signing have explicit dependencies.
 The [feature guide](features.md) documents the job graph and exact-output transport.

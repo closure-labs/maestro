@@ -105,10 +105,12 @@ is recorded separately from a newly executed boot test. Missing or incompatible
 bindings require complete qualification rather than an optimistic skip.
 
 Pull requests, merge groups, and pushes use immutable candidate/base sources.
-The merge queue runs the same required verdict against its synthetic commit;
-missing, unavailable, or non-ancestral comparison sources require qualification.
-Historical route readers remain available. See [feature navigation](features.md)
-for current graph, comparison, and transport contracts.
+Eligible PRs and merge groups run the complete repository validation without
+appliance or ISO qualification when their product graph and qualification policy
+match the protected base. A changed or unproven product follows the existing
+qualification routes. The required verdict checks each queue group's synthetic
+commit. Protected-main signing and release evidence require product qualification.
+See [feature navigation](features.md) for graph, comparison, and transport contracts.
 
 At deployment time, `deploy-template` downloads the newest successful `main`
 artifact to a temporary directory, verifies state v5, all inventory checksums, protected-main producers, provenance,

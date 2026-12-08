@@ -76,8 +76,24 @@ mode=$(jq -er '.qualification.mode' <<<"$CI_PLAN")
 # failed or skipped required step fails that job; security binds the actual
 # inventory, scanner and boot receipts before this verdict accepts it.
 if [[ $mode == skip ]]; then
-  [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${VALIDATE_ONLY:-false} == true &&
-     ${FORCE_BUILD:-false} != true && ${FORCE_ARTIFACT:-false} != true ]]
+  [[ ${FORCE_BUILD:-false} != true && ${FORCE_ARTIFACT:-false} != true ]]
+  case "${GITHUB_EVENT_NAME:-}" in
+    workflow_dispatch)
+      [[ ${VALIDATE_ONLY:-false} == true ]]
+      ;;
+    pull_request|merge_group)
+      [[ ${VALIDATE_ONLY:-false} != true && ${CI_GRAPH_PLAN_SHA256:-} =~ ^[0-9a-f]{64}$ ]]
+      jq -e '.schema_version == 4 and .retained_evidence == null' <<<"$CI_PLAN" >/dev/null
+      graph_dir=ci-graph
+      [[ -d $graph_dir && ! -L $graph_dir &&
+         -f $graph_dir/plan.json && ! -L $graph_dir/plan.json &&
+         -f $graph_dir/route.json && ! -L $graph_dir/route.json ]]
+      [[ $(sha256sum -- "$graph_dir/plan.json" | cut -d' ' -f1) == "$CI_GRAPH_PLAN_SHA256" ]]
+      jq -es --argjson route "$CI_PLAN" 'length == 1 and .[0] == $route' "$graph_dir/route.json" >/dev/null
+      maestro-ci-graph --verify-repository-only "$graph_dir"
+      ;;
+    *) exit 1 ;;
+  esac
 fi
 case "$mode" in
   reuse|refresh-evidence|qualify-media-reuse-evidence|qualify-media)

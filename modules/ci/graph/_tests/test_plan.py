@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Exercise native graph fallback with real immutable Git archives and fake Nix."""
+import copy
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,9 @@ SOURCE = Path(__file__).parents[1] / '_source'
 
 class NativePlan(unittest.TestCase):
     def execute(self, *, active=True, unknown_base=False, legacy=False, unmapped=False,
-                force=False, fork=False, validate_only=False, retained=False, bad_native=False, interrupted=False, bad_candidate=""):
+                force=False, fork=False, validate_only=False, retained=False, bad_native=False, interrupted=False,
+                bad_candidate='', event_name='workflow_dispatch', changed_paths=None, product_change=None,
+                event_change=None, verify_tampering=False):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null',
@@ -27,6 +30,7 @@ class NativePlan(unittest.TestCase):
             def git(*args):
                 return subprocess.check_output(['git', *args], cwd=root, env=env, text=True).strip()
             git('init', '-q')
+            git('symbolic-ref', 'HEAD', 'refs/heads/main')
             git('config', 'user.name', 'Fixture')
             git('config', 'user.email', 'fixture@example.invalid')
             candidate = fixture()
@@ -35,21 +39,73 @@ class NativePlan(unittest.TestCase):
             base = fixture()
             if unknown_base:
                 base['schemaVersion'] = 99
+            if event_name in ('pull_request', 'merge_group'):
+                target = dict(id='media', name='installer', owner='features/installer',
+                              attribute='packages.x86_64-linux.installer-iso',
+                              derivation='/nix/store/'+'e'*32+'-installer.drv',
+                              outputs={'out': '/nix/store/'+'e'*32+'-installer'},
+                              dependencies=[], phases=['media', 'evidence', 'publish'],
+                              requirements=['deterministic', 'verified-boot'])
+                for model in (base, candidate):
+                    model.update(mode='active', gatingEnabled=True, aspectIncludes={'maestro': ['platform']},
+                                 policy={key: 'a'*64 for key in graph.PRODUCT_POLICIES},
+                                 transport={role: [{'attribute': target['attribute'],
+                                                    'derivation': target['derivation'], 'outputs': target['outputs']}]
+                                            for role in ('appliance', 'installer', 'inventory')})
+                    model['targets']['media'] = copy.deepcopy(target)
+                candidate['targets']['0']['derivation'] = '/nix/store/'+'a'*32+'-changed-validation.drv'
+                if product_change == 'target':
+                    candidate['targets']['media']['derivation'] = '/nix/store/'+'a'*32+'-different-installer.drv'
+                elif product_change == 'policy':
+                    candidate['policy']['boot'] = 'b'*64
+                elif product_change == 'transport':
+                    candidate['transport']['installer'][0]['outputs'] = {'out': '/nix/store/'+'b'*32+'-other'}
+                elif product_change == 'aspect':
+                    candidate['aspectIncludes']['maestro'].append('xo')
             (root / 'docs').mkdir()
             (root / 'docs/feature-outputs.md').write_text(graph.ownership(candidate))
             (root / 'README.md').write_text('fixture\n')
+            for path in graph.PIN_ONLY_WORKFLOWS.intersection(changed_paths or ()):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text('        uses: actions/checkout@'+'a'*40+' # v1.0.0\n')
             git('add', '.')
             git('-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'base')
             base_revision = git('rev-parse', 'HEAD')
-            changed = root / ('future/unknown.nix' if unmapped else 'docs/change.md')
-            changed.parent.mkdir(exist_ok=True)
-            changed.write_text('fixture change\n')
+            if event_name == 'pull_request':
+                git('checkout', '-qb', 'fixture-branch')
+            for path in changed_paths or ('future/unknown.nix' if unmapped else 'docs/change.md',):
+                changed = root / path
+                changed.parent.mkdir(parents=True, exist_ok=True)
+                if path in graph.PIN_ONLY_WORKFLOWS:
+                    changed.write_text('        uses: actions/checkout@'+'b'*40+' # v1.1.0\n'
+                                       + ('        run: fixture\n' if event_change == 'workflow' else ''))
+                else:
+                    changed.write_text('fixture change\n')
             git('add', '.')
             git('-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'candidate')
+            if event_name == 'pull_request':
+                head = git('rev-parse', 'HEAD')
+                git('checkout', '-q', 'main')
+                git('-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
+                    'merge', '--no-ff', '-qm', 'PR merge', 'fixture-branch')
             revision = git('rev-parse', 'HEAD')
+            repository = 'closure-labs/maestro'
+            event = {'repository': {'full_name': repository}}
+            if event_name == 'pull_request':
+                event['pull_request'] = {'base': {'ref': 'main', 'sha': base_revision, 'repo': event['repository']},
+                                         'head': {'sha': head, 'repo': {'full_name': 'fork/repo' if fork else repository}}}
+                if event_change == 'head':
+                    event['pull_request']['head']['sha'] = base_revision
+            if event_name == 'merge_group':
+                event['merge_group'] = {'base_ref': 'refs/heads/main', 'base_sha': base_revision, 'head_sha': revision,
+                                        'head_ref': 'refs/heads/gh-readonly-queue/main/pr-1'}
+                if event_change == 'base':
+                    event['merge_group']['base_sha'] = revision
+            (root / 'event.json').write_text(json.dumps(event))
             (root / 'candidate-graph.json').write_text(json.dumps(None if bad_candidate == 'malformed' else candidate))
             (root / 'base-graph.json').write_text(json.dumps(base))
-            initial = route('skip' if validate_only else 'reuse')
+            initial = route('skip' if validate_only else
+                            'qualify-media' if event_name in ('pull_request', 'merge_group') else 'reuse')
             if retained:
                 initial['retained_evidence'] = {'schema': 1}
             if legacy:
@@ -101,10 +157,12 @@ Path('maestro-qualification-state.json').write_text(json.dumps(
             env.update(PATH=str(binary) + os.pathsep + os.environ['PATH'], FIXTURE_ROOT=str(root),
                        FIXTURE_BAD_NATIVE=str(bad_native).lower(), FIXTURE_INTERRUPT=str(interrupted).lower(),
                        FIXTURE_BAD_CANDIDATE=bad_candidate,
-                       GITHUB_SHA=revision, GITHUB_RUN_ID='99', GITHUB_EVENT_NAME='workflow_dispatch',
+                       GITHUB_SHA=revision, GITHUB_RUN_ID='99', GITHUB_EVENT_NAME=event_name,
+                       GITHUB_REPOSITORY=repository, GITHUB_EVENT_PATH=str(root / 'event.json'),
                        GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY='', RUNNER_TEMP=str(root),
                        MAESTRO_SYSTEM_ROOT=str(root), MAESTRO_GRAPH_OUTPUT='ci-graph',
-                       MERGE_BASE_SHA='', PR_BASE_SHA='', PUSH_BASE_SHA='',
+                       MERGE_BASE_SHA=base_revision if event_name == 'merge_group' else '',
+                       PR_BASE_SHA=base_revision if event_name == 'pull_request' else '', PUSH_BASE_SHA='',
                        FORCE_BUILD=str(force).lower(), FORCE_ARTIFACT=str(force).lower(),
                        GRAPH_FORK=str(fork).lower(), VALIDATE_ONLY=str(validate_only).lower(),
                        CI_PLAN=json.dumps(initial))
@@ -113,7 +171,31 @@ Path('maestro-qualification-state.json').write_text(json.dumps(
             plan_file, route_file = root / 'ci-graph/plan.json', root / 'ci-graph/route.json'
             plan = json.loads(plan_file.read_text()) if plan_file.exists() else None
             final = json.loads(route_file.read_text()) if route_file.exists() else None
-            state = json.loads((root / 'maestro-qualification-state.json').read_text())
+            state_file = root / 'maestro-qualification-state.json'
+            state = json.loads(state_file.read_text()) if state_file.exists() else None
+            if plan and plan.get('repositoryOnly'):
+                def verify():
+                    return subprocess.run(['maestro-ci-graph', '--verify-repository-only', 'ci-graph'],
+                                          cwd=root, env=env, capture_output=True, text=True)
+                verified = verify()
+                self.assertEqual(verified.returncode, 0, verified.stderr)
+                if verify_tampering:
+                    for name, changed_bytes in (
+                        ('plan.json', json.dumps(dict(plan, evidenceReuseAuthorized=True)).encode()),
+                        ('route.json', json.dumps(dict(final, publish_required=True)).encode()),
+                        ('changed-inputs.txt', b'AGENTS.md\n'),
+                        ('candidate.json', json.dumps(base).encode()),
+                        ('base.json', json.dumps(candidate).encode()),
+                        ('derivations.json', b'{"different": {}}'),
+                    ):
+                        with self.subTest(tampered=name):
+                            file = root / 'ci-graph' / name
+                            original = file.read_bytes()
+                            file.write_bytes(changed_bytes)
+                            self.assertNotEqual(verify().returncode, 0)
+                            file.write_bytes(original)
+                    env['GITHUB_EVENT_NAME'] = 'push'
+                    self.assertNotEqual(verify().returncode, 0)
             outputs = dict(line.split('=', 1) for line in output.read_text().splitlines())
             return result, plan, final, state, outputs, revision, base_revision
 
@@ -183,6 +265,50 @@ Path('maestro-qualification-state.json').write_text(json.dumps(
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn('manifest_sha256', outputs)
                 self.assertNotIn('route_plan', outputs)
+
+    def test_repository_only_changes_skip_without_retained_evidence(self):
+        for event, paths in (
+            ('merge_group', ['.github/workflows/codeql.yml', '.github/workflows/update-flake-lock.yml',
+                             '.github/workflows/update-xo-input.yml']),
+            ('pull_request', ['.github/workflows/open-staged-pr.yml', 'AGENTS.md', 'docs/ci-security.md',
+                              'modules/ci/checks/contracts.nix', 'modules/features/development/_lib/commands.nix',
+                              'modules/features/development/_lib/tasks.nix',
+                              'modules/features/development/_source/open-staged-pr.py',
+                              'modules/features/development/_source/open-staged-pr.sh',
+                              'modules/features/development/_tests/test_open_staged_pr.py']),
+        ):
+            with self.subTest(event=event):
+                result, plan, final, state, outputs, revision, base = self.execute(
+                    event_name=event, changed_paths=paths, verify_tampering=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(final, graph.REPOSITORY_ONLY_ROUTE)
+                self.assertIsNone(state)
+                self.assertEqual(plan['repositoryOnly']['candidateRevision'], revision)
+                self.assertEqual(plan['repositoryOnly']['baseRevision'], base)
+                self.assertEqual(plan['repositoryOnly']['event'], event)
+                self.assertTrue(plan['completeValidationRequired'])
+                self.assertFalse(plan['evidenceReuseAuthorized'])
+                self.assertFalse(plan['decisions']['jobs']['installer']['required'])
+                self.assertEqual(json.loads(outputs['route_plan']), final)
+
+    def test_repository_only_rejects_product_changes_and_control_paths(self):
+        for case in ({'product_change': 'target'}, {'product_change': 'policy'}, {'product_change': 'transport'},
+                     {'product_change': 'aspect'}, {'unknown_base': True}, {'force': True}, {'fork': True},
+                     {'event_change': 'head'}, {'changed_paths': ['.github/workflows/ci.yml']},
+                     {'changed_paths': ['.github/workflows/codeql.yml'], 'event_change': 'workflow'},
+                     {'changed_paths': ['.github/actions/setup-nix/action.yml']},
+                     {'changed_paths': ['modules/ci/graph/_source/graph.py']},
+                     {'changed_paths': ['docs/change.md', 'modules/features/operator/menu/_source/frontend/Cargo.lock']}):
+            with self.subTest(case=case):
+                result, plan, final, state, _, _, _ = self.execute(event_name='pull_request', **case)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIsNone(plan['repositoryOnly'])
+                self.assertEqual(final['qualification']['mode'], 'qualify-media')
+                self.assertIsNotNone(state)
+        result, plan, final, _, _, _, _ = self.execute(event_name='merge_group', event_change='base')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNone(plan['repositoryOnly'])
+        self.assertEqual(final['qualification']['mode'], 'qualify-media')
 
 
 if __name__ == '__main__':

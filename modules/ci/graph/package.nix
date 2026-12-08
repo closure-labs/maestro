@@ -14,7 +14,7 @@
     packages = {
       maestro-ci-graph = pkgs.writeShellApplication {
         name = "maestro-ci-graph";
-        runtimeInputs = [pkgs.python3];
+        runtimeInputs = [pkgs.python3 pkgs.git];
         text = ''
           export PYTHONDONTWRITEBYTECODE=1
           exec python3 ${graphSource}/graph.py "$@"
