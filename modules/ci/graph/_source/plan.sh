@@ -83,11 +83,16 @@ elif [[ $(jq -r '.schemaVersion // 0' "$output/candidate.json") == 1 ]]; then
     else . end) | with_entries(.value |= {outputs,inputDrvs:(if .version == 4 then .inputs.drvs else .inputDrvs end)})' >"$output/derivations.json"
   args+=(--derivations "$output/derivations.json")
 fi
-maestro-ci-graph "$output/candidate.json" --revision "$candidate" "${args[@]}" >"$output/plan.json"
+write_graph_plan() {
+  maestro-ci-graph "$output/candidate.json" --revision "$candidate" "${args[@]}" >"$work/next-plan.json"
+  mv "$work/next-plan.json" "$output/plan.json"
+}
+write_graph_plan
 if jq -e '.repositoryOnly != null' "$output/plan.json" >/dev/null; then
   rm -f -- maestro-qualification-state.json
 fi
-if [[ $(jq -r '.completeQualificationRequired' "$output/plan.json") == true ]] &&
+if { [[ $(jq -r '.completeQualificationRequired' "$output/plan.json") == true ]] ||
+    jq -e 'has("deferQualification")' "$output/route.json" >/dev/null; } &&
    ! jq -e '.schema_version == 4 and .qualification.required == true and
      .qualification.mode == "qualify-media" and .retained_evidence == null' "$output/route.json" >/dev/null; then
   # Re-run native routing so its plan AND qualification pointer agree.
@@ -101,7 +106,7 @@ if [[ $(jq -r '.completeQualificationRequired' "$output/plan.json") == true ]] &
     args+=(--routing-fallback-reason "$reason")
   done < <(jq -r '.fallbackReasons[]' "$output/plan.json")
   args+=(--route-regenerated)
-  maestro-ci-graph "$output/candidate.json" --revision "$candidate" "${args[@]}" >"$output/plan.json"
+  write_graph_plan
 fi
 maestro-ci-graph "$output/candidate.json" --ownership >"$output/ownership.md" || printf 'Graph unavailable; complete validation required.\n' >"$output/ownership.md"
 # This output authenticates the graph artifact within this workflow attempt.

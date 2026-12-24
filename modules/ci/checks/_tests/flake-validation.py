@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Run the real validation shell with a fake Nix; no evaluation or builds."""
+import ast
 import json
 import os
 import re
@@ -157,6 +158,40 @@ if count + 1 == int(os.environ['FAKE_NIX_FAIL_AT']):
         note = (ROOT / 'docs/flake-validation-migration.md').read_text()
         self.assertIn('trial is retired', note)
         self.assertIn('twenty obligations remain mandatory', note)
+
+    def test_preflight_checks_the_installed_determinate_patch_against_the_same_pin(self):
+        checks = ROOT / 'modules/ci/checks'
+        platform = ROOT / 'modules/features/platform'
+        self.assertIn('.#checks.x86_64-linux.workflow-policy', (checks / '_lib/commands.nix').read_text())
+        contract = (checks / 'contracts.nix').read_text()
+        self.assertIn('test -e ${determinatePatch}', contract)
+        self.assertIn('patch --batch --forward --fuzz=0 -p1', contract)
+        for directory, text in ((checks, contract), (platform, (platform / 'nix.nix').read_text())):
+            self.assertIn('inputs.determinate.inputs.nix', text)
+            patch = re.search(r'\$\{([^}]+/determinate-cxa-throw\.patch)\}', text)
+            self.assertIsNotNone(patch)
+            self.assertEqual((directory / patch[1]).resolve(), platform / '_source/determinate-cxa-throw.patch')
+
+    def test_health_classes_are_all_selected_once_across_both_fixture_derivations(self):
+        # Explicit unittest selectors must never silently drop a new test class.
+        security = ROOT / 'modules/ci/security'
+        tree = ast.parse((security / '_tests/native-health.py').read_text())
+        suites = [node.name for node in tree.body if isinstance(node, ast.ClassDef)
+                  and any(isinstance(case, ast.FunctionDef) and case.name.startswith('test_')
+                          for case in node.body)]
+        shared = (security / '_lib/release-health-fixtures.nix').read_text()
+        audit = (security / 'checks.nix').read_text()
+        preflight = (ROOT / 'modules/ci/checks/contracts.nix').read_text()
+        for command in (preflight, audit):
+            self.assertIn('test -e ${releaseHealthFixtures}', command)
+        self.assertIn('/_tests/native-release-stage.py', shared)
+        self.assertNotIn('/_tests/native-release-stage.py', audit)
+        selector = r'/native-health\.py (\w+)\s*$'
+        early = re.findall(selector, shared, re.MULTILINE)
+        later = re.findall(selector, audit, re.MULTILINE)
+        self.assertIn('NativeHealth', early)
+        self.assertIn('LargeReports', later)
+        self.assertCountEqual(early + later, suites)
 
 
 if __name__ == '__main__':

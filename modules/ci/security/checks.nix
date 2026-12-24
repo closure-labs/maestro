@@ -20,6 +20,7 @@
       pkgs.jq
     ];
     mkSourceCheck = import ../checks/_lib/source-check.nix {inherit pkgs lib inputs packages fixtureInputs;};
+    releaseHealthFixtures = import ./_lib/release-health-fixtures.nix {inherit mkSourceCheck pkgs;};
   in {
     checks = {
       security-fixtures = mkSourceCheck {
@@ -28,7 +29,7 @@
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-public-probe.py
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-publication.py
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-risk.py
-          PYTHONDONTWRITEBYTECODE=1 python3 ./modules/release/publication/_tests/native-release-stage.py
+          test -e ${releaseHealthFixtures}
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/release/publication/_tests/native-release-publish.py
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/release/publication/_tests/native-release-retry.py
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/release/publication/_tests/native-release-workflow.py
@@ -38,7 +39,7 @@
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-release-target.py
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-official-refresh.py
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-scheduled-official.py
-          PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-health.py
+          PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-health.py LargeReports
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-refresh-workflow.py
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-prepare.py
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/security-inventory.py

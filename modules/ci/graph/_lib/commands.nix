@@ -27,6 +27,7 @@ in {
       commonInputs
       ++ [
         commands.classify
+        commands.graph
         commands.resolve-qualification
         validatePlan
         commands.decision-only

@@ -40,6 +40,7 @@
             ./_source/bindings.py
             ./_source/graph.py
             ./_source/plan.sh
+            ./_source/route-plan.sh
             ./_source/result.py
             ./_source/transfer.py
             ./_source/summary.py

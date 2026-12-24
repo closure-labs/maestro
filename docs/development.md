@@ -85,6 +85,14 @@ Automation programs and security-sensitive XO helpers remain native shell
 sources, while Nix provides their runtime dependencies and executable app
 boundaries.
 
+The launcher selects the task modules needed by each recognized CI job in
+`modules/features/development/_lib/task-modules.nix`. Steps within a job share
+one task set so that the cached shell stays reusable. Local use, signing and
+other workflows keep all task modules. When adding a CI task, include its
+owner and any prerequisite modules in the job's list. The workflow policy
+checks every invocation against the evaluated task sets and compares each
+selected definition with the full development shell.
+
 Workflow policy allowlists Actions only for GitHub-platform boundaries:
 checkout, Determinate Nix bootstrap, artifact upload/download, and attestations. Linters, formatters, compilers, Cachix, and
 repository orchestration are ordinary pinned executables supplied by Nix, so

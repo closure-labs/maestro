@@ -1,13 +1,29 @@
-{pkgs, ...}: {
-  imports = [../../../ci/graph/_lib/tasks.nix ../../installer/_lib/tasks.nix ../../appliance/_lib/tasks.nix ../../../ci/inventory/_lib/tasks.nix ./tasks.nix ../../../ci/authority/_lib/tasks.nix ../../../ci/security/_lib/tasks.nix ../../../release/publication/_lib/tasks.nix ../../../ci/checks/_lib/tasks.nix ../../xcp-ng/template/_lib/tasks.nix];
+{
+  pkgs,
+  lib,
+  config,
+  ...
+}: let
+  modules = import ./task-modules.nix;
+  selected = modules.jobs.${config.maestroTaskSet} or modules.all;
+in {
+  # Native devenv evaluates in pure mode. The launcher supplies a fixed job
+  # name through its typed CLI, never a path or an environment lookup.
+  options.maestroTaskSet = lib.mkOption {
+    type = lib.types.str;
+    default = "";
+    internal = true;
+  };
 
-  packages = import ./packages.nix {inherit pkgs;};
+  config = {
+    tasks = lib.mkMerge (map (file: (import file {}).tasks) selected);
+    packages = import ./packages.nix {inherit pkgs;};
 
-  # Public pulls need no credentials. Publication is the explicit audited task
-  # below, so ordinary hosted jobs cannot automatically push realized closures.
-  cachix.pull = [
-    "maestro"
-    "xen-orchestra-ce"
-    "nix-community"
-  ];
+    # Public pulls need no credentials. Publication remains an explicit task.
+    cachix.pull = [
+      "maestro"
+      "xen-orchestra-ce"
+      "nix-community"
+    ];
+  };
 }
