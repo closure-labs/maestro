@@ -24,8 +24,9 @@ def store(letter, name):
 
 HASH = 'sha256-' + 'A' * 43 + '='
 OTHER = 'sha256-' + 'B' * 43 + '='
-NAMES = ['maestro-menu', 'maestroctl', 'deploy-template', 'sbomnix']
-SELECTED = {name: store(str(i), name) for i, name in enumerate(NAMES)}
+NAMES = ['maestro-menu', 'maestroctl', 'deploy-template', 'sbomnix',
+         'maestro-determinate-nix', 'maestro-file-restore']
+SELECTED = {name: store(char, name) for char, name in zip('0123ab', NAMES, strict=True)}
 STOCK = store('4', 'runtime')
 SYSTEM = store('5', 'appliance')
 ISO = store('6', 'installer')
@@ -57,6 +58,10 @@ class CachePublication(unittest.TestCase):
         self.assertEqual(len(plans['validation']['targets']), 20)
         self.assertIn('toplevel', [row['name'] for row in plans['publish']['targets']])
         self.assertIn('maestro-ci-toolchain', [row['name'] for row in plans['publish']['targets']])
+        targets = {row['name']: row['attribute'] for row in plans['publish']['targets']}
+        self.assertEqual(targets['maestro-determinate-nix'], 'nixosConfigurations.maestro.config.nix.package')
+        self.assertEqual(targets['maestro-file-restore'],
+                         'nixosConfigurations.maestro.config.maestro.xo.internal.fileRestorePackage')
         self.assertIn('sbomnix-materialize-metadata.patch', (ROOT / 'modules/ci/inventory/_lib/sbomnix.nix').read_text())
 
     def test_cache_policy_verifier_participates_in_gate_local_identity_binding(self):
@@ -222,7 +227,7 @@ class CachePublication(unittest.TestCase):
             calls.append(args)
             return subprocess.CompletedProcess(args, 0, json.dumps(self.rows))
         result = consumer.probe(self.product, CACHE, 'approved-key', execute)
-        self.assertEqual(result['roots'], 4)
+        self.assertEqual(result['roots'], len(NAMES))
         self.assertNotIn(SYSTEM, calls[0])
         self.assertNotIn(ISO, calls[0])
         self.assertIn('--recursive', calls[-1])

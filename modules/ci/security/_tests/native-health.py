@@ -114,6 +114,10 @@ class NativeHealth(unittest.TestCase):
         self.case.case.scans['scannedAt']=old.isoformat();self.case.case.scans['expiresAt']=(old+dt.timedelta(hours=24)).isoformat()
         self.case.bundle['scans']['expiresAt']=self.case.case.scans['expiresAt'];self.case.case.write_bundle()
         self.exercise_cli((None,'high'),policy_revision='e'*40,health_revision='d'*40)
+        calls = [json.loads(line) for line in self.case.case.calls.read_text().splitlines()]
+        for revision in ('a' * 40, 'e' * 40):
+            path = 'repos/' + health.native.REPO + '/contents/' + health.native.POLICY + '?ref=' + revision
+            self.assertIn(['api', '--method', 'GET', path], calls)
 
     def test_both_proofs_bound_without_reissuing_original_scan_or_copying_inventory(self):
         bundle=self.verify()
@@ -192,7 +196,7 @@ class NativeHealth(unittest.TestCase):
         c=self.case.case;fake=c.bin/'gh';text=fake.read_text()
         signer=health_revision or 'a'*40
         if policy_revision is not None:
-            c.state.update(main=policy_revision,policyRevision=policy_revision,
+            c.state.update(main=policy_revision,policyRevision=policy_revision,originalPolicy=c.cfg,
                 comparison=dict(status='ahead',base_commit=dict(sha='a'*40),merge_base_commit=dict(sha='a'*40)))
             self.case.policy_revision=signer;self.case.env['GITHUB_SHA']=signer
             self.case.bundle['receipt']['policyRevision']=signer

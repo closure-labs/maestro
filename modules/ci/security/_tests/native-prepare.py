@@ -34,7 +34,7 @@ class NativePrepare(unittest.TestCase):
         self.policy = self.root / 'policy.json'; self.policy.write_text(json.dumps(self.cfg))
         now = dt.datetime.now(dt.timezone.utc)
         paths = {name: '/nix/store/' + char * 32 + '-' + name for name, char in zip(
-            ('appliance', *self.cfg['cachePublication']['roots']), 'abcdf')}
+            ('appliance', *self.cfg['cachePublication']['roots']), 'abcdfgh', strict=True)}
         self.subjects = [{'storePath': p, 'narHash': NAR} for p in paths.values()]
         context = {'schema': 2, 'tcpPorts': [], 'udpPorts': [], 'managementCIDRs': ['10.0.0.0/8'], 'ssh': {},
             'execution': {'xoUser': 'xo', 'User': 'xo', 'Group': 'xo'}, 'capabilities': [],
@@ -89,6 +89,8 @@ if args[:3]==['api','--method','GET']:
         value={'object':{'sha':state.get('mainAfter',state['main']) if after else state['main']}}
     elif path==prefix+'contents/modules/ci/authority/_source/decision-policy.json?ref='+state.get('policyRevision','a'*40):
         raw=json.dumps(state['policy']).encode();value={'encoding':'base64','size':len(raw),'content':base64.b64encode(raw).decode()}
+    elif path==prefix+'contents/modules/ci/authority/_source/decision-policy.json?ref='+'a'*40:
+        raw=json.dumps(state['originalPolicy']).encode();value={'encoding':'base64','size':len(raw),'content':base64.b64encode(raw).decode()}
     elif path==prefix+'compare/'+'a'*40+'...'+state.get('policyRevision','')+'?per_page=1':value=state['comparison']
     elif path==prefix+'actions/runs/7/attempts/1':value=state['run']
     elif path==prefix+'actions/runs/8/attempts/2':value=state['originalRun']
@@ -254,7 +256,7 @@ print(json.dumps(value))
         value=json.loads(result.stdout)
         self.assertFalse(value['authorization']);self.assertFalse(value['publicationReady'])
         self.assertFalse(value['riskAcceptanceEvaluated']);self.assertFalse(value['narBytesVerified']);self.assertFalse(value['isoBytesVerified'])
-        self.assertEqual((value['rootCount'],value['boundDocumentCount']),(5,10))
+        self.assertEqual((value['rootCount'],value['boundDocumentCount']),(len(self.subjects),10))
         calls=[json.loads(v) for v in self.calls.read_text().splitlines()]
         self.assertEqual(len(calls),7)
         self.assertTrue(all(c[:3]==['api','--method','GET'] or c[:2]==['attestation','verify'] for c in calls))

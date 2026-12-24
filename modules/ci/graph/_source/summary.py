@@ -11,7 +11,9 @@ import subprocess
 
 def activities(directory):
     builds, substitutes, incomplete = set(), set(), 0
+    by_job = {'audit': set(), 'builds': set()}
     for path in Path(directory).rglob('*.jsonl'):
+        job = path.relative_to(directory).parts[0]
         complete = path.with_name(path.name + '.result.json')
         if not complete.is_file() or json.loads(complete.read_text()).get('exitCode') != 0:
             incomplete += 1
@@ -30,11 +32,28 @@ def activities(directory):
                     # not assertions that a skipped test executed in this workflow.
                     if value.get('type') == 105 and re.fullmatch(r'/nix/store/[a-z0-9]{32}-[^/\s]+\.drv', fields[0]):
                         builds.add(fields[0])
+                        if job in by_job:
+                            by_job[job].add(fields[0])
                     elif value.get('type') == 108 and re.fullmatch(r'/nix/store/[a-z0-9]{32}-[^/\s]+', fields[0]):
                         substitutes.add(fields[0])
     return dict(buildDerivationsObserved=sorted(builds), substitutionPathsObserved=sorted(substitutes),
+                auditAndQualificationBuilds=sorted(by_job['audit'] & by_job['builds']),
                 incompleteOrFailedTraceCount=incomplete,
                 interpretation='Observed native build/substitution activities; native plan results retain realization success.')
+
+
+def publish_activities(candidate, native):
+    """Match exact output identities, without treating absent events as hits."""
+    builds = set(native['buildDerivationsObserved'])
+    substitutions = set(native['substitutionPathsObserved'])
+    rows = {}
+    for target in candidate.get('targets', {}).values():
+        if 'publish' not in target['phases']:
+            continue
+        outputs = set(target['outputs'].values())
+        rows[target['name']] = dict(buildStarted=target['derivation'] in builds,
+                                    substitutionStarts=sorted(outputs & substitutions))
+    return rows
 
 
 def summarize(pages, now):
@@ -64,6 +83,9 @@ def main():
         jobs, error = [], type(failure).__name__
 
     native = activities('ci-observed')
+    candidate_path = Path('ci-graph/candidate.json')
+    candidate = json.loads(candidate_path.read_text()) if candidate_path.is_file() else None
+    native['publishActivities'] = publish_activities(candidate or {}, native)
     graph_path = Path('ci-graph/plan.json')
     graph = json.loads(graph_path.read_text()) if graph_path.is_file() else None
     route_path = Path('ci-graph/route.json')
@@ -89,6 +111,12 @@ def main():
                 out.write(f"| {row['name']} | {row['conclusion'] or row['status']} | {row['elapsedSeconds']}{suffix} |\n")
             out.write(f"\nBoot evidence disposition: **{evidence}**. Timing API diagnostic: {error or 'available'}.\n")
             out.write(f"\nObserved source-build derivations: {len(native['buildDerivationsObserved'])}; substitution paths: {len(native['substitutionPathsObserved'])}. Failed or incomplete traces: {native['incompleteOrFailedTraceCount']}. Raw events and native realization manifests are retained. Skipped execution is never counted as a new test.\n")
+            out.write(f"\nDistinct derivations with build starts in both audit and qualification: {len(native['auditAndQualificationBuilds'])}.\n")
+            if native['publishActivities']:
+                out.write("\n| Distribution root | Build started | Output substitutions started |\n| --- | --- | --- |\n")
+                for name, activity in sorted(native['publishActivities'].items()):
+                    out.write(f"| `{name}` | {activity['buildStarted']} | {len(activity['substitutionStarts'])} |\n")
+                out.write("\nMissing activity can reflect reuse, skipped work or missing diagnostics. Starts do not prove success.\n")
             if qualification:
                 out.write(f"\nNative plan selected **{qualification['mode']}**; media producer run "
                           f"`{qualification.get('media_run_id')}`; inventory producer run "

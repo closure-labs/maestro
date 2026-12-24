@@ -278,6 +278,13 @@ def refresh_inputs(root, native):
     return identities
 
 
+def source_policy(revision):
+    remote = api('contents/' + POLICY + '?ref=' + revision)
+    require(remote.get('encoding') == 'base64' and remote.get('size', MAX_JSON + 1) <= MAX_JSON,
+            'Bounded protected policy required')
+    return json.loads(base64.b64decode(remote['content']))
+
+
 @contextmanager
 def _verified_bundle(directory, run_id, attempt, revision, policy_path, boot_origin=None, publication=False, for_refresh=False, policy_revision=None):
     require(type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0
@@ -290,10 +297,7 @@ def _verified_bundle(directory, run_id, attempt, revision, policy_path, boot_ori
             'Exact explicit policy revision required')
     require(api('git/ref/heads/main')['object']['sha'] == policy_revision, 'Selected policy is not current main')
     require_ancestor(revision,policy_revision)
-    remote = api('contents/' + POLICY + '?ref=' + policy_revision)
-    require(remote.get('encoding') == 'base64' and remote.get('size', MAX_JSON + 1) <= MAX_JSON,
-            'Bounded protected policy required')
-    require(common.canonical_hash(json.loads(base64.b64decode(remote['content']))) == common.canonical_hash(cfg),
+    require(common.canonical_hash(source_policy(policy_revision)) == common.canonical_hash(cfg),
             'Local policy differs from protected source')
     trusted_run(run_id, attempt, revision)
     with tempfile.TemporaryDirectory(prefix='maestro-native-prepare-') as temporary:
@@ -304,6 +308,10 @@ def _verified_bundle(directory, run_id, attempt, revision, policy_path, boot_ori
         if boot_origin is not None:
             trusted_run(*boot_origin)
             attest(root / 'original-ci-result.json', boot_origin[2])
+        # Only read-only inventory verification may inspect an older release's
+        # scope. Fetch its authenticated source policy before applying the
+        # Python heap cap. Current policy still controls every publication.
+        scope_policy = source_policy(revision) if for_refresh and revision != policy_revision else cfg
         with bounded_validation():
             product, result, binding = [load_json(root / name) for name in ('product.json', 'ci-result.json', 'inventory-binding.json')]
             scans, native = reports(root)
@@ -353,7 +361,7 @@ def _verified_bundle(directory, run_id, attempt, revision, policy_path, boot_ori
                     and {p for t in binding['targets'] for p in t['outputs'].values()} == set(expected), 'Incomplete or conflicting native root coverage')
             require(all(re.fullmatch(r'/nix/store/[a-z0-9]{32}-[^/\s]+', p) and re.fullmatch(r'sha256-[A-Za-z0-9+/]{43}=', h)
                         for p, h in expected.items()), 'Invalid root/NAR identity')
-            common.cache_publication.identities(product, cfg, required=True)
+            common.cache_publication.identities(product, scope_policy, required=True)
             common.cache_publication.closure(product)
             require(re.fullmatch(r'[0-9a-f]{64}', result.get('graphSha256', '')), 'Missing native graph binding')
             boot = result.get('boot', {})

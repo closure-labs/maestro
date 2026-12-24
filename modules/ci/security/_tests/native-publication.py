@@ -113,6 +113,16 @@ class Publication(unittest.TestCase):
                 with self.assertRaises(ValueError):pub.consume(bundle,self.policy_path,'review',review_operation='release')
                 artifact=previous
 
+    def test_health_refresh_cannot_promote_an_earlier_cache_scope(self):
+        bundle = self.bundle()
+        prior = deepcopy(self.case.cfg)
+        prior['cachePublication']['roots'] = ['maestro-menu', 'maestroctl', 'deploy-template', 'sbomnix']
+        pub.native.common.cache_publication.attach(bundle['product'], prior,
+            lambda paths: {p: {'narHash': fixture.NAR, 'references': []} for p in paths})
+        with patch.dict(os.environ, self.env), patch.object(pub.native, 'api', side_effect=self.api):
+            with self.assertRaisesRegex(ValueError, 'Signed cache scope differs'):
+                pub.consume(bundle, self.policy_path, 'publish', inspect=lambda *_: self.fail('reached cache'))
+
     def test_report_mode_high_critical_unknown_block_before_every_side_effect(self):
         self.review_approved=False
         for severity in ('high','critical','unknown'):
