@@ -38,11 +38,11 @@ class RefreshDeferred(ValueError):
     """No current health claim can be made from this invocation."""
 
 
-def automatic_context():
+def automatic_context() -> bool:
     return (os.environ.get('GITHUB_REPOSITORY') == native.REPO
             and os.environ.get('GITHUB_REF') == 'refs/heads/main'
             and os.environ.get('GITHUB_EVENT_NAME') in AUTOMATIC_EVENTS
-            and re.fullmatch(r'[0-9a-f]{40}', os.environ.get('GITHUB_SHA', '')))
+            and re.fullmatch(r'[0-9a-f]{40}', os.environ.get('GITHUB_SHA', '')) is not None)
 
 
 def refresh_status(status, reason=None):

@@ -88,11 +88,19 @@ class NativeRefresh(unittest.TestCase):
             return refresh.refresh(self.bundle,self.output,self.case.cfg,download,restore,query,scan or self.scan,self.api,scheduled=scheduled)
 
     def test_scheduled_refresh_requires_explicit_protected_route(self):
-        self.env['GITHUB_EVENT_NAME']='schedule'
-        with self.assertRaises(ValueError):self.run_refresh()
-        self.assertEqual(self.calls,[])
-        self.run_refresh(scheduled=True)
-        self.assertEqual(self.calls,['download','restore','query','scan'])
+        for event in ('schedule', 'workflow_run'):
+            self.env['GITHUB_EVENT_NAME'] = event
+            self.output = self.case.root / event
+            self.calls.clear()
+            with self.subTest(event=event), patch.dict(os.environ, self.env):
+                for invalid in (False, 1):
+                    with self.assertRaises(ValueError):
+                        self.run_refresh(scheduled=invalid)
+                self.assertEqual(self.calls, [])
+                result = self.run_refresh(scheduled=refresh.automatic_context())
+                self.assertEqual(self.calls, ['download', 'restore', 'query', 'scan'])
+                self.assertFalse(result['authorization'])
+                self.assertFalse(result['publicationReady'])
 
     def test_one_original_restore_one_scan_no_reexport_or_inventory_copy(self):
         result=self.run_refresh()
