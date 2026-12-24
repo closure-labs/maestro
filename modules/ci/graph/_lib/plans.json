@@ -149,6 +149,14 @@
       {
         "name": "maestroctl",
         "attribute": "packages.x86_64-linux.maestroctl"
+      },
+      {
+        "name": "maestro-determinate-nix",
+        "attribute": "nixosConfigurations.maestro.config.nix.package"
+      },
+      {
+        "name": "maestro-file-restore",
+        "attribute": "nixosConfigurations.maestro.config.maestro.xo.internal.fileRestorePackage"
       }
     ]
   }

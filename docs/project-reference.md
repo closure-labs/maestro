@@ -52,24 +52,22 @@ attestation, and signing remain separate delivery operations.
 
 GitHub Actions builds the complete system, public packages, and a
 closure-preseeded installer ISO. The ISO is retained as the `maestro-installer`
-artifact from the consolidated `CI` workflow. Every Nix-producing CI job reads
-from the public Maestro Cachix cache and, on trusted repository events, streams
-new outputs back through Cachix's daemon. Cachix carries Nix store paths
-between jobs and runs; fork pull requests consume the public cache read-only.
+artifact from the consolidated `CI` workflow. CI reads from the declared public
+caches. Only the protected, reviewed publication workflow can upload signed
+[selected runtime closures](development.md) from hosted automation. Pull
+requests and qualification jobs have no cache write credentials.
 The ISO's SquashFS payload uses explicit `zstd` level 1 compression to minimize
 qualification time. The resulting size tradeoff is accepted because the
 combined GitHub artifact skips redundant compression and release assets are
 already split below the 2 GiB per-part limit.
 
-The Cachix token and cache name are declared in `secretspec.toml`. GitHub
-Actions maps the repository secret and variable through Secretspec once per
-job, then shares the masked environment with later actions. The flake packages
-Secretspec and validates both the public-read and publishing profiles.
+The Cachix credential contract is declared in `secretspec.toml`. The flake
+packages Secretspec and validates the public-read and publishing profiles.
 
 Evidence qualification uses the flake-provided `sbomnix` to create validated, checksummed
 SPDX and CycloneDX runtime inventories for the complete appliance closure.
-Cachix substitutes the system closure, SBOM tooling, and xo-nixpkg's matching
-`supply-protector-latest` output. Before attestation, the builder verifies that
+Nix can substitute cached runtime dependencies and SBOM tooling. The full
+system closure remains part of the authenticated qualification transport. Before attestation, the builder verifies that
 the upstream assertion names the exact selected XO store path and Cachix trust
 root, verifies its checksums and retained Nix reference, and adds a checksummed
 SPDX `DESCRIBED_BY` external-document link to the appliance inventory. The

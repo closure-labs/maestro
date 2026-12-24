@@ -32,7 +32,7 @@ class NativeRefresh(unittest.TestCase):
         self.env=dict(GITHUB_REPOSITORY=refresh.native.REPO,GITHUB_REF='refs/heads/main',
             GITHUB_SHA='a'*40,GITHUB_RUN_ID='20',GITHUB_RUN_ATTEMPT='1',GITHUB_EVENT_NAME='workflow_dispatch')
         self.bundle=dict(inventoryOnly=True,directory=self.case.bundle,receipt=dict(sourceRevision='a'*40,runId=7,runAttempt=1),
-            native=self.case.native,scans=dict(self.case.scans,transport={'parts':['original-closure.part']}),
+            product=self.case.product,native=self.case.native,scans=dict(self.case.scans,transport={'parts':['original-closure.part']}),
             policyHash=refresh.native.common.canonical_hash(self.case.cfg),
             inputIdentities={name:refresh.native.file_hash(self.case.bundle/name) for name in refresh.INPUTS})
 

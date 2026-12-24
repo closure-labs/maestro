@@ -30,6 +30,27 @@ class ObservedSummary(unittest.TestCase):
             self.assertEqual(value['incompleteOrFailedTraceCount'], 1)
             self.assertEqual(value['buildDerivationsObserved'], [drv])
 
+    def test_overlap_requires_distinct_jobs_and_exact_derivation_paths(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            shared, local, downloaded = ['/nix/store/' + c * 32 + '-qemu' for c in 'abc']
+            shared += '.drv'
+            local += '.drv'
+            for job, paths in [('audit', [shared, local, local]), ('builds/qualification', [shared, downloaded])]:
+                file = root / job / 'events.jsonl'
+                file.parent.mkdir(parents=True)
+                file.write_text(''.join('@nix ' + json.dumps(dict(action='start',
+                    type=105 if p.endswith('.drv') else 108, fields=[p])) + '\n' for p in paths))
+            native = summary.activities(root)
+            self.assertEqual(native['auditAndQualificationBuilds'], [shared])
+            target = dict(name='restore', phases=['publish'], derivation=shared, outputs={'out': downloaded})
+            candidate = {'targets': {'one': target, 'two': dict(target, name='audit', phases=['validation'])}}
+            self.assertEqual(summary.publish_activities(candidate, native), {
+                'restore': dict(buildStarted=True, substitutionStarts=[downloaded])})
+            target.update(derivation=shared + '.other', outputs={'out': downloaded + '-other'})
+            self.assertEqual(summary.publish_activities(candidate, native), {
+                'restore': dict(buildStarted=False, substitutionStarts=[])})
+
     def test_completed_and_running_timings_are_distinguished(self):
         page = {'jobs': [dict(name='Build appliance', status='completed', conclusion='success',
                              started_at='2026-10-26T00:00:00Z', completed_at='2026-10-26T00:00:10Z'),

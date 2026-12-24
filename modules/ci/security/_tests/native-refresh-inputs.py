@@ -22,7 +22,7 @@ source=Path(os.environ['NATIVE_SOURCE'])
 spec=importlib.util.spec_from_file_location('prepare',source);p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
 try:
  origin=json.loads(os.environ['BOOT_ORIGIN']);origin=None if origin is None else tuple(origin)
- with p.verified_inventory(Path(os.environ['NATIVE_FIXTURE_BUNDLE']),7,1,'a'*40,Path(os.environ['MAESTRO_NATIVE_PREPARE_POLICY']),origin) as bundle:
+ with p.verified_inventory(Path(os.environ['NATIVE_FIXTURE_BUNDLE']),7,1,'a'*40,Path(os.environ['MAESTRO_NATIVE_PREPARE_POLICY']),origin,policy_revision=os.environ.get('TEST_POLICY_REVISION')) as bundle:
   if os.environ['TRY_PUBLICATION']=='true':
    spec=importlib.util.spec_from_file_location('publication',source.with_name('native-publication.py'));pub=importlib.util.module_from_spec(spec);spec.loader.exec_module(pub)
    pub.consume(bundle,Path(os.environ['MAESTRO_NATIVE_PREPARE_POLICY']),'check')
@@ -52,6 +52,8 @@ class RefreshInputs(unittest.TestCase):
             NATIVE_SOURCE=str(ROOT/'modules/ci/security/_source/native-prepare.py'),TRY_PUBLICATION=str(publication).lower(),
             MAESTRO_NATIVE_PREPARE_POLICY=str(self.case.policy),NATIVE_FIXTURE_STATE=str(state),
             NATIVE_FIXTURE_CALLS=str(self.case.calls),NATIVE_FIXTURE_BUNDLE=str(self.case.bundle),BOOT_ORIGIN=json.dumps(self.case.boot_origin))
+        if 'policyRevision' in self.case.state:
+            env['TEST_POLICY_REVISION'] = self.case.state['policyRevision']
         def cap():resource.setrlimit(resource.RLIMIT_AS,(512*1024**2,512*1024**2))
         return subprocess.run([sys.executable,str(self.driver)],env=env,capture_output=True,text=True,timeout=30,preexec_fn=cap)
     def test_expired_identity_requires_authentic_complete_inputs_but_is_not_health(self):
@@ -60,6 +62,20 @@ class RefreshInputs(unittest.TestCase):
         for key in ('authorization','publicationReady','riskAcceptanceEvaluated','isoBytesVerified','narBytesVerified'):self.assertFalse(receipt[key])
         self.assertEqual(receipt['status'],'verified-inventory-for-refresh')
         self.case.blocked() # The current-health CLI still rejects those bytes.
+    def test_previous_release_retains_only_its_authenticated_cache_scope(self):
+        current = self.case.ancestor_policy()
+        prior = deepcopy(self.case.cfg)
+        prior['cachePublication']['roots'] = ['maestro-menu', 'maestroctl', 'deploy-template', 'sbomnix']
+        self.case.state['originalPolicy'] = prior
+        fixture.prepare.common.cache_publication.attach(self.case.product, prior,
+            lambda paths: {p: {'narHash': fixture.NAR, 'references': []} for p in paths})
+        result = self.run_identity()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(json.loads(result.stdout)['authorization'])
+        self.assertNotEqual(self.case.invoke(policy_revision=current).returncode, 0)
+        self.case.state['originalPolicy'] = self.case.cfg
+        self.assertNotEqual(self.run_identity().returncode, 0)
+
     def test_even_unexpired_inventory_context_cannot_enter_publication(self):
         r=self.run_identity(publication=True);self.assertEqual(r.returncode,2,r.stdout+r.stderr)
         self.assertIn('Inventory identity is not current publication health',r.stderr)
