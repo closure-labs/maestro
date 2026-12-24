@@ -14,6 +14,7 @@
     managementCIDRType = inputs.self.nixosConfigurations.maestro.options.maestro.operator.managementCIDRs.type.nestedTypes.elemType;
     xoConfigFeatures = ["http" "redis" "remotes" "web"];
     xoConfigFragments = appliance.maestro.xo.internal.configFragments;
+    restore = appliance.maestro.xo.internal.fileRestorePackage;
   in {
     checks = {
       configuration = assert inputs.self.lib.ciQualificationInputs.${system}.media.dependencies.applianceToplevel == appliance.system.build.toplevel.outPath;
@@ -34,6 +35,10 @@
       assert xoConfigFragments.web.http.mounts."/v6" == "${appliance.maestro.xo.home}/xen-orchestra/@xen-orchestra/web/dist";
       assert appliance.systemd.services.xo-server.environment.TMPDIR == appliance.maestro.xo.tempDir;
       assert appliance.maestro.xo.fileRestore.enable;
+      assert restore.guestfs.drvPath == restore.appliance.guestfs.guestfsd.drvPath;
+      assert lib.hasInfix "/bin/guestfish" restore.guestfs.installCheckPhase;
+      assert builtins.hasAttr restore.guestfishCheck.drvPath (builtins.getContext restore.postCheck);
+      assert builtins.hasAttr restore.appliance.drvPath (builtins.getContext restore.text);
       assert appliance.systemd.services.xo-server.environment.XO_FILE_RESTORE_HELPER == lib.getExe appliance.maestro.xo.internal.fileRestorePackage;
       assert appliance.maestro.xo.storage.libvhdiPackage == xoPackages.libvhdi;
       assert appliance.programs.fuse.enable;

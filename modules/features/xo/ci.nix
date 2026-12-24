@@ -22,5 +22,12 @@
       dependencies = [];
       requirements = ["deterministic" "producer-binding"];
     };
+    nixosConfigurations-maestro-config-maestro-xo-internal-fileRestorePackage = {
+      owner = "features/xo";
+      attribute = "nixosConfigurations.maestro.config.maestro.xo.internal.fileRestorePackage";
+      name = "maestro-file-restore";
+      phases = ["publish"];
+      order.publish = 8;
+    };
   };
 }

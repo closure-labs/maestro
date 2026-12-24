@@ -38,13 +38,13 @@ manifest=$(jq -ces --slurpfile contract "$MAESTRO_CI_PLAN_CONTRACT" '
     (.outputs | type == "array" and length > 0 and
       all(.[]; type == "string" and test("^/nix/store/[0123456789abcdfghijklmnpqrsvwxyz]{32}-[^/[:space:]]+\\z")))))
 ' "$1")
-# Validation outputs are not a distribution manifest. Publish only the
-# separately attested and completely scanned product roots.
+# The validation manifest never selects cache paths. Verify the installed
+# dependencies against the selected, attested scope before handing off.
 [[ -n $manifest ]]
-mapfile -t outputs < <(jq -er '[.products[].storePath, .roots[].storePath] | unique[]' "$DECISION_PRODUCT")
-[[ ${#outputs[@]} -gt 0 ]]
-nix path-info "${outputs[@]}" >/dev/null
+outputs=$(python3 "${MAESTRO_CI_CACHE_VERIFIER:?}" local-roots \
+  --product "$DECISION_PRODUCT" --policy "${MAESTRO_CI_CACHE_POLICY:?}")
+[[ -n $outputs ]]
 PUBLICATION_PURPOSE=rolling maestro-ci-decision-publication
 maestro-ci-decision-handoff
 export CACHIX_AUTH_TOKEN="$CACHIX_MAESTRO_AUTH_TOKEN"
-printf '%s\n' "${outputs[@]}" | cachix push maestro
+printf '%s\n' "$outputs" | cachix push maestro

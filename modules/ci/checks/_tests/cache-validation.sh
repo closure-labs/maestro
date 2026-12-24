@@ -17,7 +17,17 @@ export GITHUB_ACTIONS=false
 first=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-validation-one
 second=/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-validation-two
 export DECISION_PRODUCT="$temporary/product.json" DECISION_SCANS="$temporary/scans.json"
-jq -n --arg first "$first" --arg second "$second" '{products:{maestro:{storePath:$first}},roots:{auxiliary:{storePath:$second}}}' >"$DECISION_PRODUCT"
+system=/nix/store/cccccccccccccccccccccccccccccccc-appliance
+jq -n --arg first "$first" --arg second "$second" --arg system "$system" \
+  --slurpfile policy "$root/modules/ci/authority/_source/decision-policy.json" '
+  def row($path): {storePath:$path, narHash:("sha256-" + ("A" * 43) + "=")};
+  $policy[0].cachePublication as $scope |
+  {products:{maestro:row($system)},
+   roots:({installer:row($system)} + ($scope.roots | map({key:.,value:row(if . == "maestroctl" then $first else $second end)}) | from_entries)),
+   cachePublication:($scope + {closure:([$first,$second] |
+     map({key:.,value:{narHash:row(.).narHash,references:[]}}) | from_entries)})}
+' >"$DECISION_PRODUCT"
+jq '.cachePublication.closure' "$DECISION_PRODUCT" >"$temporary/local.json"
 printf '{}\n' >"$DECISION_SCANS"
 cat >"$temporary/bin/maestro-ci-decision-publication" <<'ADMISSION'
 #!/usr/bin/env bash
@@ -45,10 +55,11 @@ jq -n --slurpfile contract "$root/modules/ci/graph/_lib/plans.json" --arg first 
 cat >"$temporary/bin/nix" <<'NIX'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $1 == path-info ]]
-shift
+[[ "$1 $2 $3" == "path-info --json --recursive" ]]
+shift 3
 printf '%s\n' "$@" >"${FAKE_CACHE_FIXTURE:?}/queried"
 [[ ${FAKE_CACHE_MISSING:-false} != true ]]
+cat "$FAKE_CACHE_FIXTURE/local.json"
 NIX
 cat >"$temporary/bin/cachix" <<'CACHIX'
 #!/usr/bin/env bash
@@ -71,6 +82,17 @@ reject() {
   fi
   [[ ! -e $temporary/published ]]
 }
+# Neither historical scopes nor mismatched local closure metadata can publish.
+jq 'del(.cachePublication)' "$DECISION_PRODUCT" >"$temporary/historical.json"
+DECISION_PRODUCT="$temporary/historical.json" reject "$MAESTRO_CI_CACHE_VALIDATION" "$temporary/valid.json"
+[[ ! -e $temporary/queried ]]
+jq '.cachePublication.roots += ["installer"]' "$DECISION_PRODUCT" >"$temporary/broad.json"
+DECISION_PRODUCT="$temporary/broad.json" reject "$MAESTRO_CI_CACHE_VALIDATION" "$temporary/valid.json"
+[[ ! -e $temporary/queried ]]
+jq --arg system "$system" '.cachePublication.closure | .[].references=[$system]' "$DECISION_PRODUCT" >"$temporary/local.json"
+reject "$MAESTRO_CI_CACHE_VALIDATION" "$temporary/valid.json"
+[[ -e $temporary/queried ]]
+jq '.cachePublication.closure' "$DECISION_PRODUCT" >"$temporary/local.json"
 FAIL_ADMISSION=true reject "$MAESTRO_CI_CACHE_VALIDATION" "$temporary/valid.json"
 [[ ! -e $temporary/queried ]]
 FAIL_HANDOFF=true reject "$MAESTRO_CI_CACHE_VALIDATION" "$temporary/valid.json"
