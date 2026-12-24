@@ -20,6 +20,26 @@
       pkgs.jq
     ];
     mkSourceCheck = import _lib/source-check.nix {inherit pkgs lib inputs packages fixtureInputs;};
+    taskSets = import ../../features/development/_tests/task-sets.nix {inherit lib;};
+    testLauncher = import ../../features/development/_lib/launcher.nix {
+      inherit lib pkgs;
+      devenv = pkgs.writeShellScriptBin "devenv" ''
+        printf '%s\0' "$@"
+      '';
+    };
+    releaseHealthFixtures = import ../security/_lib/release-health-fixtures.nix {inherit mkSourceCheck pkgs;};
+    # Check the production patch against the locked source without realizing
+    # Determinate's compiler, runtime or appliance closure.
+    determinatePatch =
+      pkgs.runCommandLocal "maestro-determinate-patch" {
+        nativeBuildInputs = [pkgs.patch];
+      } ''
+        target=nix-meson-build-support/common/cxa-throw/interpose-cxa-throw.cc
+        install -Dm644 "${inputs.determinate.inputs.nix}/$target" "$target"
+        patch --batch --forward --fuzz=0 -p1 < ${../../features/platform/_source/determinate-cxa-throw.patch}
+        grep -Fq 'static auto * orig = lookup_cxa_throw();' "$target"
+        touch "$out"
+      '';
   in {
     checks = {
       eval-smoke =
@@ -43,6 +63,9 @@
             pkgs.zizmor
           ];
         } ''
+          # Preflight already gates both repository checks and qualification.
+          test -e ${determinatePatch}
+          test -e ${releaseHealthFixtures}
           cp -R ${inputs.self} source
           # Older native linters predate GitHub's $/ syntax. Lint an
           # equivalent local-reference spelling for those parsers; enforce
@@ -62,6 +85,8 @@
           python3 modules/ci/checks/_tests/audit-reuse.py
           python3 modules/ci/checks/_tests/runner-disk.py
           python3 modules/ci/checks/_tests/flake-validation.py
+          python3 modules/features/development/_tests/test_task_sets.py \
+            ${pkgs.writeText "maestro-task-sets.json" (builtins.toJSON taskSets)} ${lib.getExe testLauncher}
           python3 modules/release/publication/_tests/release-graph.py
           ${lib.optionalString (lib.versionAtLeast pkgs.zizmor.version "1.29.0") "zizmor .github"}
           while IFS= read -r action; do

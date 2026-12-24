@@ -186,16 +186,6 @@ class NativeHealth(unittest.TestCase):
     def test_real_cli_verifies_both_producers_and_never_writes_for_unaccepted_blockers(self):
         self.exercise_cli((None,'high','critical','unknown'))
 
-    def test_generated_large_original_and_fresh_reports_fit_bounded_real_cli(self):
-        self.case.case.native['diagnostics']=['x'*4096]*13600
-        self.case.case.write_bundle()
-        self.exercise_cli((None,))
-        self.assertGreater((self.case.case.bundle/'scans.json').stat().st_size,55_706_156)
-        self.assertGreater((self.case.output/'security-result.json').stat().st_size,52_521_292)
-        print(json.dumps(dict(generatedRefreshReportFixture=True,
-            maxParentRssKiB=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-            maxChildRssKiB=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,liveRefresh=False)))
-
     def exercise_cli(self,severities,policy_revision=None,health_revision=None):
         import shutil
         pub=module('cli_health_publication',fixture.fixture.ROOT/'modules/ci/security/_source/native-publication.py')
@@ -244,6 +234,21 @@ class NativeHealth(unittest.TestCase):
                 self.assertFalse(marker.exists())
                 if severity is None:self.assertFalse(json.loads(result.stdout)['authorization'])
                 else:self.assertEqual(json.loads(result.stderr)['verdict']['blockingRows'],1)
+
+
+class LargeReports(unittest.TestCase):
+    """Keep the large-report integration in the full security audit."""
+
+    def test_generated_large_original_and_fresh_reports_fit_bounded_real_cli(self):
+        h=NativeHealth();h.setUp();self.addCleanup(h.doCleanups)
+        h.case.case.native['diagnostics']=['x'*4096]*13600
+        h.case.case.write_bundle()
+        h.exercise_cli((None,))
+        self.assertGreater((h.case.case.bundle/'scans.json').stat().st_size,55_706_156)
+        self.assertGreater((h.case.output/'security-result.json').stat().st_size,52_521_292)
+        print(json.dumps(dict(generatedRefreshReportFixture=True,
+            maxParentRssKiB=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+            maxChildRssKiB=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,liveRefresh=False)))
 
 
 if __name__=='__main__':unittest.main()
