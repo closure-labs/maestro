@@ -1,10 +1,7 @@
 diff --git a/nix-meson-build-support/common/cxa-throw/interpose-cxa-throw.cc b/nix-meson-build-support/common/cxa-throw/interpose-cxa-throw.cc
 --- a/nix-meson-build-support/common/cxa-throw/interpose-cxa-throw.cc
 +++ b/nix-meson-build-support/common/cxa-throw/interpose-cxa-throw.cc
-@@ -6,12 +6,30 @@
- 
- typedef void (*cxa_throw_type)(void *, std::type_info *, void (*)(void *));
- 
+@@ -9,9 +9,27 @@
 +static cxa_throw_type lookup_cxa_throw()
 +{
 +    if (auto * orig = (cxa_throw_type) dlsym(RTLD_NEXT, "__cxa_throw"))
