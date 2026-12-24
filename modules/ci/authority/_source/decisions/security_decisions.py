@@ -17,6 +17,7 @@ from urllib.parse import unquote
 SEVERITIES = ('Negligible', 'Low', 'Medium', 'High', 'Critical')
 CVE = re.compile(r'CVE-[0-9]{4}-[0-9]{4,}', re.I)
 ADVISORY = re.compile(r'(?:CVE-[0-9]{4}-[0-9]{4,}|GHSA-[a-z0-9-]+|GO-[0-9]{4}-[0-9]+|[A-Za-z][A-Za-z0-9_.:+-]{1,199})')
+STORE_PREFIX = re.compile(r'/nix/store/[a-z0-9]{32}-[^/]+/')
 
 
 class TechnicalError(ValueError):
@@ -227,19 +228,22 @@ def normalize_findings(scan_result, profile):
             bindings = finding['exposureBindings']
             if not isinstance(bindings, list) or len(bindings) != len(paths):
                 raise TechnicalError('Incomplete stable exposure mapping')
-            mapped, stable = set(), []
+            # Each binding must consume one distinct reported location. Match
+            # the common store prefix once and compare the entire suffix literally.
+            remaining, stable = set(paths), []
             for binding in bindings:
                 if not isinstance(binding, dict) or set(binding) != {'location', 'outputName', 'relativePath'}:
                     raise TechnicalError('Invalid stable exposure mapping')
                 location, output, relative = binding['location'], binding['outputName'], binding['relativePath']
-                if (not isinstance(location, str) or location not in paths or location in mapped
+                prefix = STORE_PREFIX.match(location) if isinstance(location, str) else None
+                if (not prefix or location not in remaining
                         or not isinstance(output, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]*', output)
                         or not isinstance(relative, str) or not relative or relative.startswith('/')
                         or any(p in ('', '.', '..') for p in relative.split('/'))
                         or '\\' in relative or '\x00' in relative
-                        or not re.fullmatch(r'/nix/store/[a-z0-9]{32}-[^/]+/' + re.escape(relative), location)):
+                        or location[prefix.end():] != relative):
                     raise TechnicalError('Unbound stable exposure mapping')
-                mapped.add(location)
+                remaining.remove(location)
                 stable.append('/nix-output/' + output + '/' + relative)
             paths = exposure_paths(stable)
         score = cvss_score(finding)

@@ -149,6 +149,31 @@ class Core(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unbound stable exposure'):
             findings.normalize_findings(value, 'maestro')
 
+    def test_exposure_mapping_matches_literal_suffix_in_any_order(self):
+        value = native()
+        observation = value['observations'][0]
+        relative = 'share/a+b[1].txt'
+        location = ROOT + '/' + relative
+        observation['locations'].append(location)
+        observation['exposureBindings'].insert(0, dict(location=location, outputName='out', relativePath=relative))
+        result = findings.normalize_findings(value, 'maestro')
+        self.assertEqual(result[0]['exposure'], ['/nix-output/out/lib/module.js', '/nix-output/out/' + relative])
+
+        # A duplicate cannot cover a different reported file, even at equal counts.
+        observation['exposureBindings'][1] = observation['exposureBindings'][0].copy()
+        with self.assertRaisesRegex(ValueError, 'Unbound stable exposure'):
+            findings.normalize_findings(value, 'maestro')
+
+    def test_exposure_mapping_rejects_malformed_root_or_extra_path_segment(self):
+        for path in ('/relocated' + ROOT, '/nix/store/' + 'a' * 31 + '-runtime', ROOT + '/extra'):
+            with self.subTest(path=path), self.assertRaisesRegex(findings.TechnicalError, 'Unbound stable exposure'):
+                value = native()
+                observation = value['observations'][0]
+                location = path + '/lib/module.js'
+                observation['locations'] = [location]
+                observation['exposureBindings'][0]['location'] = location
+                findings.normalize_findings(value, 'maestro')
+
     def test_complete_producer_must_be_same_repo_revision_attempt_and_workflow(self):
         path = self.write('scans.json', scan())
         producer = {'id': 5, 'run_attempt': 2, 'head_sha': SHA, 'head_branch': 'main', 'event': 'push',
