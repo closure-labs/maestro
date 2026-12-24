@@ -17,7 +17,8 @@ check_contract() {
   local source_root=$1
   jq -e '.cachePublication == {
       schema: 1, scope: "selected-project-closures",
-      roots: ["maestro-menu", "maestroctl", "deploy-template", "sbomnix"]
+      roots: ["maestro-menu", "maestroctl", "deploy-template", "sbomnix",
+              "maestro-determinate-nix", "maestro-file-restore"]
     }' "$source_root/$policy" >/dev/null || return 1
   # These expressions intentionally remain literal source contracts, matching
   # the packaged publisher. Runtime policy/identity tests run independently.

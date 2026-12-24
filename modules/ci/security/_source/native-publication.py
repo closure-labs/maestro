@@ -110,6 +110,8 @@ def fresh(bundle, policy_path, policy_digest):
     require(native.file_hash(policy_path) == policy_digest, 'Local security policy changed')
     cfg = native.common.config(Path(os.environ['MAESTRO_NATIVE_PREPARE_POLICY']))
     require(native.common.canonical_hash(cfg) == bundle['policyHash'], 'Native scope/freshness policy changed')
+    # Fresh health on an older release does not grant the current upload scope.
+    native.common.cache_publication.identities(bundle['product'], cfg, required=True)
     if bundle.get('_riskAcceptance'):
         risk.live(native.api,bundle['_riskAcceptance'],bundle['receipt'].get('policyRevision',bundle['receipt']['sourceRevision']))
     now = native.common.dt.datetime.now(native.common.dt.timezone.utc)
