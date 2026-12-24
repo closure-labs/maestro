@@ -33,7 +33,9 @@ DOCUMENTS = tuple(n + suffix for n in ('maestro-system.spdx.json', 'maestro-syst
 REFRESH_FILES = ('inputs.sha256', 'Cargo.lock')
 PUBLICATION_FILES = ('findings.json', 'effective-policy.json', 'critical-applicability.json', 'source-policy.json')
 MAX_JSON = 16 * 1024**2
-MAX_REPORT = 64 * 1024**2
+# The scan envelope and embedded native result are each over 70 MiB on
+# current appliances. Keep the aggregate and decoded-object caps independent.
+MAX_REPORT = 96 * 1024**2
 MAX_BOOT_LOG = 4 * 1024**2
 MAX_DOCUMENT = 64 * 1024**2
 MAX_BUNDLE = 256 * 1024**2

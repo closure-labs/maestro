@@ -15,8 +15,8 @@ restores a closure, scans again, obtains a writer credential or publishes. Its
 context binds exact product/NAR roots, inventory, full raw and normalized finding
 content, scan evidence, policy/verifier bytes, destination, workflow run and
 attempt. Full findings accompany the digest so humans can inspect actual risk. The JSON
-is streamed with a 64 MiB hard cap, matching the existing report size class,
-rather than assuming complete exposure/context data fits a 1 MiB summary.
+is streamed with a 64 MiB hard cap. The separate 96 MiB per-file allowance for
+the signed scan envelope and native result does not enlarge the review artifact.
 Approval explicitly accepts the displayed vulnerabilities, including high and
 critical findings; ordinary PR approval is not risk acceptance.
 

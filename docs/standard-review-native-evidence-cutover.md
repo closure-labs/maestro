@@ -415,9 +415,13 @@ between original and current source are expected; each boot binds its own graph.
 Current source, policy, scanner health/freshness and complete root coverage still
 apply. Retained boot remains labelled `verified-retained`; it is not a new VM run.
 
-Bounds: `scans.json` and `security-result.json` <=64 MiB/file; other JSON
-<=16 MiB/file; inventory documents <=64 MiB/file; original boot log <=4 MiB;
-total snapshot <=256 MiB. Strict duplicate-key/nonfinite JSON parsing is retained.
+The signed scan envelope (`scans.json`) and native report (`security-result.json`)
+can each use up to 96 MiB. The limit follows the exact selected report members
+through staging and snapshot verification. It also covers the native report
+from a security refresh. Other JSON remains limited to 16 MiB per file,
+inventory documents to 64 MiB, and original boot logs to 4 MiB.
+The snapshot limit is 256 MiB, including any fresh health overlay.
+Strict duplicate-key and nonfinite JSON checks remain mandatory.
 Parse the two large reports sequentially and compare incremental canonical
 hashes, avoiding two retained native objects or a report-sized serialization.
 Python validation has a 512 MiB address-space limit, restored before external

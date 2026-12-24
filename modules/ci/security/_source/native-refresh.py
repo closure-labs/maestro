@@ -272,7 +272,8 @@ def refresh(bundle, output, cfg, transport, restore, query=identities, scan=None
         files = list(output.iterdir())
         require({'security-result.json','inputs.sha256',*native.PUBLICATION_FILES} <= {p.name for p in files}
                 and {p.name for p in files} <= REPORTS, 'Incomplete or unexpected fresh report files')
-        require(all(path.is_file() and not path.is_symlink() and path.stat().st_size <= native.MAX_DOCUMENT
+        require(all(path.is_file() and not path.is_symlink()
+                    and path.stat().st_size <= (native.MAX_REPORT if path.name == 'security-result.json' else native.MAX_DOCUMENT)
                     for path in files) and sum(path.stat().st_size for path in files) <= native.MAX_BUNDLE,
                 'Fresh scanner output exceeds regular-file resource bounds')
         with native.bounded_validation():

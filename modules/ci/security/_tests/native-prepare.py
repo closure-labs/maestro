@@ -104,7 +104,9 @@ elif args[:2]==['attestation','verify']:
     assert '--deny-self-hosted-runners' in args
     assert Path(args[2]).parent != Path(os.environ['NATIVE_FIXTURE_BUNDLE']), 'Verify frozen bytes, not mutable originals'
     if state.get('proofFailure'):sys.exit(1)
-    digest=hashlib.sha256(Path(args[2]).read_bytes()).hexdigest()
+    # Keep the attestation stub within the low-memory parser test's budget.
+    with Path(args[2]).open('rb') as stream:
+        digest=hashlib.file_digest(stream,'sha256').hexdigest()
     if state.get('forgedSubject') or (state.get('forgedOriginal') and Path(args[2]).name=='original-ci-result.json'):digest='f'*64
     print(json.dumps([{'verificationResult':{'statement':{'subject':[{'digest':{'sha256':digest}}]}}}]))
 else:raise AssertionError('Unexpected write/registry command')
@@ -307,11 +309,11 @@ print(json.dumps(value))
         self.result['inventoryIsoBinding']=binding;self.binding['isoSha256']='a'*64;self.blocked()
 
     def test_measured_size_reports_parse_sequentially_with_strict_resource_limit(self):
-        # Generated data only, larger than both measured production reports.
-        self.native['diagnostics']=['x'*4096]*13600
+        # Exercise the size of both reports in protected CI run 51537513058.
+        self.native['diagnostics']=['x'*4096]*20000
         outcome=self.invoke();self.assertEqual(outcome.returncode,0,outcome.stderr)
-        self.assertGreater((self.bundle/'scans.json').stat().st_size,55_706_156)
-        self.assertGreater((self.bundle/'security-result.json').stat().st_size,52_521_292)
+        self.assertGreater((self.bundle/'scans.json').stat().st_size,81_258_028)
+        self.assertGreater((self.bundle/'security-result.json').stat().st_size,76_733_924)
         self.assertFalse(json.loads(outcome.stdout)['authorization'])
         exhausted=self.invoke(False,memory_limit=96*1024**2)
         self.assertEqual(exhausted.returncode,2,exhausted.stdout+exhausted.stderr)
@@ -406,6 +408,26 @@ print(json.dumps(value))
         with p.open('wb') as out:out.truncate(prepare.MAX_REPORT+1)
         self.blocked(False)
         p.unlink();os.mkfifo(p);self.blocked(False)
+
+    def test_scan_snapshot_keeps_separate_document_and_total_bounds(self):
+        self.write_bundle()
+        names = ('scans.json', 'security-result.json')
+        for name in names:
+            (self.bundle / name).write_bytes(b'x' * 96)
+        def snapshot():
+            with tempfile.TemporaryDirectory() as out:
+                prepare.snapshot(self.bundle, Path(out), False)
+        with patch.object(prepare, 'MAX_REPORT', 96), patch.object(prepare, 'MAX_DOCUMENT', 64):
+            snapshot()
+            with patch.object(prepare, 'MAX_BUNDLE', 191), self.assertRaises(ValueError):
+                snapshot()
+            for name, size in (('scans.json', 97), ('security-result.json', 97), (prepare.DOCUMENTS[0], 65)):
+                path = self.bundle / name
+                original = path.read_bytes()
+                path.write_bytes(b'x' * size)
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'oversized evidence file'):
+                    snapshot()
+                path.write_bytes(original)
 
     def test_local_row_mutation_and_duplicate_json_fields_reject(self):
         self.write_bundle();(self.bundle/'security-result.json').write_text('{}');self.blocked(False)
