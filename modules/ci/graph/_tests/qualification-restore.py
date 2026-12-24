@@ -101,28 +101,66 @@ class EvaluationBudget(unittest.TestCase):
             root = Path(temporary)
             (root / '.git').mkdir()
             calls = []
+            primary = 'nixosConfigurations.maestro.config.system.build.toplevel'
+            package = 'packages.x86_64-linux.fixture'
+            helper = 'packages.x86_64-linux.helper'
+            plan = [{'attribute': name} for name in (primary, package, helper)]
             def command(args, **kwargs):
                 calls.append((args, kwargs))
                 if args[0] == 'git':
                     return REVISION
-                if '--json' in args:
-                    return json.dumps({'roots': {'installer': ROOT + '-installer'}})
-                return ROOT
+                if args[-1].endswith('#packages.x86_64-linux'):
+                    self.assertIn('x.fixture.outPath', args[-2])
+                    self.assertIn('x.helper.outPath', args[-2])
+                    return json.dumps({package: ROOT + '-fixture', helper: ROOT + '-helper'})
+                if args[-1].endswith('#nixosConfigurations.maestro.config'):
+                    self.assertEqual(args[-2].count('x.system.build.toplevel.outPath'), 1)
+                    return json.dumps({primary: ROOT})
+                self.assertTrue(args[-1].endswith('#lib.ciInstallerQualification.x86_64-linux'))
+                return json.dumps({'roots': {'installer': ROOT + '-installer'}})
             with patch.dict(os.environ, {'GITHUB_ACTIONS': 'true', 'GITHUB_SHA': REVISION}), \
                     patch.object(restore.common, 'command', side_effect=command), \
-                    patch.object(restore.common, 'load_json', return_value={'publish': {'targets': [{'attribute': 'packages.x86_64-linux.fixture'}]}}):
-                self.assertEqual(restore.expected_paths(root), {ROOT, ROOT + '-installer'})
+                    patch.object(restore.common, 'load_json', return_value={'publish': {'targets': plan}}):
+                current, historical = restore.expected_paths(root)
+                self.assertEqual(historical, {ROOT, ROOT + '-fixture', ROOT + '-helper'})
+                self.assertEqual(current, historical | {ROOT + '-installer'})
             self.assertEqual(calls[0][0], ['git', '-C', str(root), 'rev-parse', 'HEAD'])
             self.assertEqual(calls[0][1], {})
             self.assertEqual(len(calls), 4)
             for args, kwargs in calls[1:]:
                 self.assertEqual(args[:2], ['nix', 'eval'])
+                self.assertIn('--no-write-lock-file', args)
                 self.assertEqual(kwargs, {'timeout': 900})
                 self.assertIn('shallow=1&rev=' + REVISION, args[-1])
+
+    def test_wrong_checkout_stops_before_evaluation(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.dict(os.environ, {'GITHUB_ACTIONS': 'true', 'GITHUB_SHA': REVISION}), \
+                patch.object(restore.common, 'command', return_value='c' * 40) as command:
+            root = Path(temporary)
+            (root / '.git').mkdir()
+            with self.assertRaisesRegex(ValueError, 'checkout differs'):
+                restore.expected_paths(root)
+            command.assert_called_once_with(['git', '-C', str(root), 'rev-parse', 'HEAD'])
+
+    def test_invalid_projection_fails_before_installation(self):
+        key = restore.distribution_paths.PRIMARY
+        for result in ({}, {key: ROOT, 'extra': ROOT}, {key: None}, {key: ROOT + '/extra'}):
+            with self.subTest(result=result), self.assertRaisesRegex(ValueError, 'distribution outputs'):
+                restore.distribution_paths.evaluate('path:/fixture', [], lambda args: json.dumps(result))
+
+    def test_invalid_attributes_never_enter_nix_expression(self):
+        for attr in ('unrecognized.root', 'packages.x86_64-linux.x; abort "bad"',
+                     'packages.x86_64-linux.${abort "bad"}', 'nixosConfigurations.maestro.config.'):
+            command = Mock()
+            with self.subTest(attr=attr), self.assertRaisesRegex(ValueError, 'target attribute'):
+                restore.distribution_paths.evaluate('path:/fixture', [{'attribute': attr}], command)
+            command.assert_not_called()
 
     def test_evaluation_timeout_remains_fatal(self):
         with tempfile.TemporaryDirectory() as temporary, \
                 patch.dict(os.environ, {'GITHUB_ACTIONS': 'false'}), \
+                patch.object(restore.common, 'load_json', return_value={'publish': {'targets': []}}), \
                 patch.object(restore.common, 'command', side_effect=subprocess.TimeoutExpired('nix eval', 900)):
             with self.assertRaises(subprocess.TimeoutExpired):
                 restore.expected_paths(Path(temporary))

@@ -50,21 +50,19 @@ def prepare(native, root, revision, run, attempt, workflow, now=None):
         "profiles": {"maestro": native},
     }
     flake_ref = f"git+file:{root}?shallow=1&rev={revision}" if (root / '.git').exists() else f"path:{root}"
-    primary = command("nix", "eval", "--accept-flake-config", "--raw",
-                      f"{flake_ref}#nixosConfigurations.maestro.config.system.build.toplevel.outPath")
+    import distribution_paths
+    targets = json.loads((root / "modules/ci/graph/_lib/plans.json").read_text())["publish"]["targets"]
+    paths, qualification = distribution_paths.evaluate(flake_ref, targets, lambda args: command(*args))
+    primary = paths[distribution_paths.PRIMARY]
     identities = {subject["storePath"]: subject for subject in native["subjects"]}
     if primary not in identities:
         raise ValueError("The appliance root is absent from scanned subjects")
     roots = {}
-    targets = json.loads((root / "modules/ci/graph/_lib/plans.json").read_text())["publish"]["targets"]
     for target in targets:
-        path = command("nix", "eval", "--accept-flake-config", "--raw",
-                       f"{flake_ref}#{target['attribute']}.outPath")
+        path = paths[target["attribute"]]
         if path not in identities:
             raise ValueError("A distribution root is absent from the native inventory")
         roots[target["name"]] = {**identities[path], "profile": "maestro"}
-    qualification = json.loads(command("nix", "eval", "--accept-flake-config", "--json",
-                                      f"{flake_ref}#lib.ciInstallerQualification.x86_64-linux"))
     coverage = native.get("coverage", {})
     if coverage.get("contract") != "maestro-distribution-v2" or coverage.get("manifest") != qualification:
         raise ValueError("Native installer coverage differs from evaluated qualification manifest")

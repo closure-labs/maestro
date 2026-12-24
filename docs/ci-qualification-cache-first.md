@@ -14,6 +14,15 @@ is an internal step input restricted to an explicitly required CI run: it
 cannot enable publication discovery, release selection or registry fallback.
 It does not authenticate or authorize its contents by itself.
 
+Candidate creation and qualification restore each evaluate three projections
+of the checked-out revision. Two select the exact package and NixOS output paths
+named by the publication plan, including the appliance. The third reads the
+installer qualification manifest. These queries use the source flake independently
+of the signed product and cache, and never write the lock file. Restore derives
+both current and historical coverage from the same results. Historical coverage
+omits the installer origins and cannot qualify a new publication. An evaluation
+failure stops the command before any substitution attempt.
+
 The existing restore command authenticates original product and scan signatures,
 revision, candidate-evaluated root coverage, inventory bytes and inventory/NAR
 bindings before querying caches. It first uses already present store outputs.

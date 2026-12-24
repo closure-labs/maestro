@@ -12,34 +12,27 @@ import subprocess
 
 sys.path.insert(0, os.environ.get('MAESTRO_DECISION_CORE', str((Path(__file__).parent / '../../../ci/authority/_source/decisions'))))
 import common
+import distribution_paths
 
 # Match graph equivalence: cold immutable-flake evaluation can exceed the
 # generic subprocess budget. This changes no authentication or copy deadline.
 EVALUATION_TIMEOUT = 900
 
 
-def expected_paths(root, include_installer=True):
+def expected_paths(root):
     flake_ref = f'path:{root}'
     if os.environ.get('GITHUB_ACTIONS') == 'true' and (root / '.git').exists():
         revision = os.environ['GITHUB_SHA']
         common.require(common.command(['git', '-C', str(root), 'rev-parse', 'HEAD']).strip() == revision,
                        'Qualification checkout differs from immutable candidate')
         flake_ref = f'git+file:{root}?shallow=1&rev={revision}' 
-    values = [common.command(['nix', 'eval', '--accept-flake-config', '--raw',
-                             f'{flake_ref}#nixosConfigurations.maestro.config.system.build.toplevel.outPath'],
-                             timeout=EVALUATION_TIMEOUT).strip()]
     plan = common.load_json(root / 'modules/ci/graph/_lib/plans.json')['publish']['targets']
-    for target in plan:
-        values.append(common.command(['nix', 'eval', '--accept-flake-config', '--raw',
-                                      f'{flake_ref}#{target["attribute"]}.outPath'],
-                                      timeout=EVALUATION_TIMEOUT).strip())
-    if include_installer:
-        import json
-        manifest = json.loads(common.command(['nix', 'eval', '--accept-flake-config', '--json',
-                                              f'{flake_ref}#lib.ciInstallerQualification.x86_64-linux'],
-                                              timeout=EVALUATION_TIMEOUT))
-        values.extend(manifest['roots'].values())
-    return set(values)
+    paths, manifest = distribution_paths.evaluate(
+        flake_ref, plan, lambda args: common.command(args, timeout=EVALUATION_TIMEOUT))
+    # Historical coverage excludes installer origins. Derive both sets from
+    # the same evaluation without changing the distinct admission checks.
+    historical = set(paths.values())
+    return historical | set(manifest['roots'].values()), historical
 
 
 def cache_roots(paths):
@@ -156,9 +149,10 @@ def main():
     spec = importlib.util.spec_from_file_location('distribution_cache', os.environ['MAESTRO_DISTRIBUTION_CACHE_SOURCE'])
     transfer = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(transfer)
+    current, historical = expected_paths(root)
     result = restore(cfg, Path(os.environ.get('QUALIFICATION_EVIDENCE', 'qualified-distribution')),
-                     Path(os.environ.get('SECURITY_INVENTORY', 'candidate')), expected_paths(root), transfer,
-                     os.environ.get('QUALIFICATION_SOURCE_SHA'), expected_paths(root, include_installer=False),
+                     Path(os.environ.get('SECURITY_INVENTORY', 'candidate')), current, transfer,
+                     os.environ.get('QUALIFICATION_SOURCE_SHA'), historical,
                      substitute=cache_roots if os.environ.get('QUALIFICATION_CACHE_FIRST') == 'true' else None,
                      ensure_transport=fetch_transport if os.environ.get('QUALIFICATION_CACHE_FIRST') == 'true' else None)
     common.emit(result)

@@ -6,11 +6,13 @@ from datetime import datetime, timezone
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
 from unittest.mock import patch, mock_open
 
 
 BASE = Path(__file__).parents[4]
+sys.path.insert(0, str(BASE / 'modules/ci/authority/_source/decisions'))
 
 
 def load(name, relative):
@@ -85,14 +87,20 @@ for magic in (b'\x7fELF', b'MZxx'):
 with tempfile.TemporaryDirectory() as temporary:
     root = Path(temporary)
     (root / 'modules/ci/graph/_lib').mkdir(parents=True)
-    (root / 'modules/ci/graph/_lib/plans.json').write_text(json.dumps({'publish': {'targets': [{'name': 'system', 'attribute': 'fixture'}]}}))
+    primary = 'nixosConfigurations.maestro.config.system.build.toplevel'
+    (root / 'modules/ci/graph/_lib/plans.json').write_text(json.dumps({'publish': {'targets': [
+        {'name': 'system', 'attribute': primary}]}}))
     def evaluate(*args):
-        return json.dumps(manifest) if '--json' in args else paths[0]
+        return json.dumps({primary: paths[0]} if '--apply' in args else manifest)
     native = {'status': 'complete', 'scannerHealth': 'healthy', 'scannedAt': datetime.now(timezone.utc).isoformat(),
               'subjects': subjects, 'coverage': {'contract': 'maestro-distribution-v2', 'manifest': manifest}}
     with patch.object(candidate, 'command', side_effect=evaluate):
         _, product = candidate.prepare(native, root, 'f' * 40, 1, 1, '.github/workflows/ci.yml')
         assert product['roots']['installer-boot']['storePath'] == paths[2]
+        assert product['roots']['system']['storePath'] == paths[0]
+        invalid = deepcopy(native)
+        invalid['subjects'].pop(0)
+        reject(lambda: candidate.prepare(invalid, root, 'f' * 40, 1, 1, '.github/workflows/ci.yml'), 'appliance root is absent')
         invalid = deepcopy(native)
         del invalid['coverage']
         reject(lambda: candidate.prepare(invalid, root, 'f' * 40, 1, 1, '.github/workflows/ci.yml'), 'coverage differs')
