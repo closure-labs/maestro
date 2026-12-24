@@ -59,7 +59,12 @@
         (!(builtins.any (target: target.attribute == "packages.x86_64-linux.distribution-inventory")
           inputs.self.lib.ciGraph.${system}.transport.appliance))
         "Installer inventory must not be realized by the appliance transport";
-        assert builtins.length plans.publish.targets == 7;
+        assert builtins.length plans.publish.targets == 9;
+        assert appliance.nix.package.outPath != appliance.nix.package.upstream.outPath;
+        assert appliance.nix.package.allowSubstitutes && !appliance.nix.package.preferLocalBuild;
+        assert appliance.maestro.xo.internal.fileRestorePackage.allowSubstitutes;
+        assert builtins.elem appliance.nix.package.outPath authenticatedRoots;
+        assert builtins.elem appliance.maestro.xo.internal.fileRestorePackage.outPath authenticatedRoots;
         assert builtins.attrNames inputs.self.nixosConfigurations == ["maestro"];
         assert packages.distribution-inventory.qualification.system != appliance.system.build.toplevel.outPath;
         assert builtins.all (binding: builtins.elem binding.root (builtins.attrValues packages.distribution-inventory.qualification.roots)) packages.distribution-inventory.qualification.bindings;
@@ -87,7 +92,7 @@
               (.evidence.targets | length == 5) and
               (.publish.schemaVersion == 2) and
               (.publish.name == "maestro-publish") and
-              (.publish.targets | length == 7)
+              (.publish.targets | length == 9)
             ' plans.json >/dev/null
             test -e ${inputs.self.checks.${system}.check-flake-file}
             test -e ${inputs.self.checks.${system}.ci-graph-fixtures}

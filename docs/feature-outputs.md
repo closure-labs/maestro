@@ -27,8 +27,10 @@
 | `features/operator/cli` | `checks.x86_64-linux.maestroctl` | validation |
 | `features/operator/cli` | `packages.x86_64-linux.maestroctl` | publish |
 | `features/operator/menu` | `packages.x86_64-linux.maestro-menu` | publish |
+| `features/platform` | `nixosConfigurations.maestro.config.nix.package` | publish |
 | `features/xcp-ng/template` | `checks.x86_64-linux.packer-policy` | validation |
 | `features/xcp-ng/template` | `packages.x86_64-linux.deploy-template` | publish |
+| `features/xo` | `nixosConfigurations.maestro.config.maestro.xo.internal.fileRestorePackage` | publish |
 | `features/xo` | `packages.x86_64-linux.xen-orchestra-ce` | evidence |
 | `features/xo` | `packages.x86_64-linux.xen-orchestra-supply-protector` | evidence |
 | `release/publication` | `checks.x86_64-linux.release-fixtures` | validation |

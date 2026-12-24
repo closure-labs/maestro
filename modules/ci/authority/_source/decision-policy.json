@@ -19,7 +19,9 @@
       "maestro-menu",
       "maestroctl",
       "deploy-template",
-      "sbomnix"
+      "sbomnix",
+      "maestro-determinate-nix",
+      "maestro-file-restore"
     ]
   }
 }

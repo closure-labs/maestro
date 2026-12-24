@@ -130,24 +130,32 @@ def load(path):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('operation', choices=('check', 'scope'))
+    cli.add_argument('operation', choices=('check', 'scope', 'local-roots'))
     cli.add_argument('--product', type=Path, required=True)
     cli.add_argument('--policy', type=Path, required=True)
     cli.add_argument('--retained', type=Path)
     cli.add_argument('--output', type=Path)
     args = cli.parse_args()
     product, policy = load(args.product), load(args.policy)
-    identities(product, policy, required=True)
-    closure(product)
-    if args.operation == 'scope':
-        if args.retained is None or args.output is None:
-            cli.error('--retained and --output are required for scope')
-        import operations
-        def query(paths):
-            return json.loads(operations.run(['nix', 'path-info', '--json', '--recursive', *paths],
-                              capture_output=True, text=True, check=True, timeout=120).stdout)
-        narrowed = scoped_metadata(product, load(args.retained), query)
-        args.output.write_text(json.dumps(narrowed, sort_keys=True) + '\n')
+    expected = identities(product, policy, required=True)
+    signed = closure(product)
+    if args.operation == 'check':
+        return
+    import operations
+    def query(paths):
+        return json.loads(operations.run(['nix', 'path-info', '--json', '--recursive', *paths],
+                          capture_output=True, text=True, check=True, timeout=120).stdout)
+    if args.operation == 'local-roots':
+        # Cachix follows references, so validate the local closure before handing
+        # it any roots. Reuse the same exact signed scope as protected publication.
+        paths = sorted(expected)
+        require(records(query(paths), expected) == signed, 'Local closure differs from signed cache scope')
+        print(*paths, sep='\n')
+        return
+    if args.retained is None or args.output is None:
+        cli.error('--retained and --output are required for scope')
+    narrowed = scoped_metadata(product, load(args.retained), query)
+    args.output.write_text(json.dumps(narrowed, sort_keys=True) + '\n')
 
 
 if __name__ == '__main__':

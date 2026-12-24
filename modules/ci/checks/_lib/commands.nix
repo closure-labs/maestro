@@ -39,8 +39,10 @@ in {
     prefix = ''
       MAESTRO_CI_PLAN_CONTRACT=${../../graph/_lib/plans.json}
       export MAESTRO_CI_PLAN_CONTRACT
+      export MAESTRO_CI_CACHE_POLICY=${../../authority/_source/decision-policy.json}
+      export MAESTRO_CI_CACHE_VERIFIER=${../../authority/_source/decisions}/cache_publication.py
     '';
-    runtimeInputs = commonInputs ++ [pkgs.cachix commands.decision-publication commands.decision-handoff];
+    runtimeInputs = commonInputs ++ [pkgs.python3 pkgs.cachix commands.decision-publication commands.decision-handoff];
     source = ../_source/cache-validation.sh;
   };
   audit-reuse = pkgs.writeShellApplication {

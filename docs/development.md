@@ -239,12 +239,20 @@ incompatibilities before an expensive media build. The pinned devenv launcher
 also includes literal coreutils patches in its closure, so substitution does
 not leave the native evaluator's build-time source paths unmaterialized.
 
-Protected-main Cachix publication selects `maestro-menu` (the compiled Rust
-TUI), `maestroctl` and `deploy-template` (small runtime/app wrappers), and the
-project-patched `sbomnix` inventory tool. `apps.menu` is an alias for the TUI,
-not another compiled output. `sbomnix` is deliberately retained: its Nix runtime
-and metadata patches give it a project-specific store identity, so a stock
-upstream package is not an interchangeable substitute.
+Protected-main Cachix publication selects six named runtime roots. They are
+`maestro-menu`, `maestroctl`, `deploy-template`, the project-patched `sbomnix`,
+`maestro-determinate-nix` and `maestro-file-restore`. The last two point to the
+installed `config.nix.package` and XO restore helper. The existing upstream
+Determinate check establishes provenance. The installed runtime uses different
+patched dependencies and has its own store identity.
+
+The restore helper passes the fixed appliance and minimal QEMU paths explicitly.
+The host bindings and guest daemon use the two outputs of one libguestfs build.
+A separate build runs the pinned Nixpkgs guestfish install check against the
+fixed appliance before producing the helper. The check creates a disposable
+disk, boots the guest and exercises partitioning and filesystem creation.
+The helper closure includes its runtime dependencies. Compiler inputs and
+test-only dependencies are outside the scope unless referenced at runtime.
 
 The checked `decision-policy.json` declares this cache scope. New signed
 `product.json` documents include `cachePublication` with the selected named
@@ -274,8 +282,21 @@ selected native closure and checks its exact graph/NAR identities against both
 the signed scope and retained metadata. Existing verified public upstream
 paths are deduplicated; only missing selected dependency paths can be uploaded.
 Final live authority, source/run/attempt and signature gates remain mandatory.
-Fixture request counts describe synthetic topology only; actual bytes, runtime
-and hosted consumer realizability must be measured in hosted qualification.
+Local `ci:cache-validation` also verifies the signed selection and compares
+the complete local dependency graph and NAR hashes before passing those six
+roots to Cachix. An official release refresh or public probe uses the scoped
+policy from the original attested source revision. Every publication still
+requires the current selection, including after a fresh health scan.
+
+For measurements, compare equivalent full qualifications before and after
+the first approved publication. In the `maestro-ci-summary` artifact,
+`nixActivities.auditAndQualificationBuilds` lists identical derivations that
+started building on both runners. `publishActivities` matches native build
+and substitution starts to each distribution target. An empty observation
+cannot establish a cache hit. Check the native result and trace completeness,
+then compare the toplevel timing in `appliance-transfer/evidence.timings.json`,
+audit flake-check time, overall elapsed time and summed runner time. Keep
+forced boot, scan and full validation coverage equal between runs.
 
 CI scans products in the qualification builder, where their Nix closures are
 already available. Its security job validates and attests that run's native

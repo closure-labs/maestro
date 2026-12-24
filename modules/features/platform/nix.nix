@@ -46,6 +46,10 @@
           patchedDeterminateNix = determinateComponents.nix-everything;
           determinateNix = pkgs.symlinkJoin {
             name = "determinate-nix-${upstreamDeterminateNix.version}";
+            # This exact wrapper and its patched runtime are signed cache roots.
+            # symlinkJoin otherwise forces a local realization on every runner.
+            allowSubstitutes = true;
+            preferLocalBuild = false;
             paths = [patchedDeterminateNix.out];
             passthru = {
               upstream = upstreamDeterminateNix;
