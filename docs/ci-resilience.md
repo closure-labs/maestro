@@ -61,6 +61,13 @@ the queue to rebuild and boot unchanged media. Event eligibility now lives in
 the packaged router; workflow YAML supplies event metadata rather than deciding
 whether qualification can be reused.
 
+Discovery authenticates each candidate's run and signed state before comparing
+the media and evidence inputs. If neither matches, it skips the upstream
+producer lookups for that state. Even a single match requires the complete
+producer chain. A request timeout can leave time to try an older run. Once
+the shared 90-second discovery budget expires, the resolver stops requesting
+older runs and keeps any verified partial match for the normal fallback.
+
 Discovery stops after finding authenticated matching media and checking that
 candidate's evidence. When its evidence differs, the router refreshes evidence
 instead of searching older runs until the optional deadline discards the useful
