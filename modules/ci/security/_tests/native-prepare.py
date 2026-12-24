@@ -256,7 +256,7 @@ print(json.dumps(value))
         value=json.loads(result.stdout)
         self.assertFalse(value['authorization']);self.assertFalse(value['publicationReady'])
         self.assertFalse(value['riskAcceptanceEvaluated']);self.assertFalse(value['narBytesVerified']);self.assertFalse(value['isoBytesVerified'])
-        self.assertEqual((value['rootCount'],value['boundDocumentCount']),(5,10))
+        self.assertEqual((value['rootCount'],value['boundDocumentCount']),(len(self.subjects),10))
         calls=[json.loads(v) for v in self.calls.read_text().splitlines()]
         self.assertEqual(len(calls),7)
         self.assertTrue(all(c[:3]==['api','--method','GET'] or c[:2]==['attestation','verify'] for c in calls))
