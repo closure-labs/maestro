@@ -159,6 +159,18 @@ class NativeRefresh(unittest.TestCase):
         with self.assertRaises(subprocess.TimeoutExpired):self.run_refresh(timeout)
         self.assertFalse(self.output.exists())
 
+    def test_fresh_native_result_uses_report_limit_and_rejects_overflow(self):
+        def scan(env):
+            self.scan(env)
+            result = self.output / 'security-result.json'
+            result.write_bytes(result.read_bytes().ljust(8192, b' '))
+        with patch.object(refresh.native, 'MAX_DOCUMENT', 1024):
+            with patch.object(refresh.native, 'MAX_REPORT', 8191), self.assertRaisesRegex(ValueError, 'resource bounds'):
+                self.run_refresh(scan)
+            self.assertFalse(self.output.exists())
+            with patch.object(refresh.native, 'MAX_REPORT', 8192):
+                self.run_refresh(scan)
+
     def test_default_scanner_keeps_temporary_database_contract_separate_from_report_bounds(self):
         def execute(args,**kwargs):
             self.assertEqual(args,['maestro-ci-security-scan']);self.assertEqual(kwargs['timeout'],3600)

@@ -26,8 +26,9 @@ It retains shipped-file/npm verification against those restored NARs. It checks
 unchanged original input hashes, subjects and security context, originally bound
 scope policy, current main before/after phases, and a scan timestamp from this
 invocation. Failure removes the partial output. Scanner timeout stays 3600s;
-Nix identity output is file-limited to 16 MiB; completed individual report files
-are checked against 64 MiB and aggregate reports against 256 MiB before handoff.
+Nix identity output is limited to 16 MiB. The fresh `security-result.json`
+can use up to 96 MiB. Other completed scanner files remain limited to 64 MiB
+each and aggregate reports to 256 MiB before handoff.
 The scanner retains its existing temporary DB filesystem contract: a global
 report-size ulimit would wrongly truncate larger legitimate database files.
 These are bounds, not measured

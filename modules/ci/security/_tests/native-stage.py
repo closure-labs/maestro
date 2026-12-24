@@ -36,9 +36,10 @@ class ArtifactStage(unittest.TestCase):
             archive_download_url='https://api.github.com/repos/closure-labs/maestro/actions/artifacts/1/zip',
             digest='sha256:'+hashlib.sha256(self.archive.read_bytes()).hexdigest())
 
-    def download(self,row,names=None,limit=65536):
+    def download(self,row,names=None,limit=65536,*,report_members=()):
         with patch.dict(os.environ,PATH=str(self.bin)+os.pathsep+os.environ['PATH'],FIXTURE_ARCHIVE=str(self.archive)):
-            stage.download(row,self.target,names if names is not None else {'item.json':'item.json'},[0],limit)
+            stage.download(row,self.target,names if names is not None else {'item.json':'item.json'},[0],limit,
+                           report_members=report_members)
 
     def test_real_download_validates_zip_hash_and_extracts_only_selected_files(self):
         row=self.make([('item.json','{}'),('unused.json','not an input')]);self.download(row)
@@ -50,6 +51,28 @@ class ArtifactStage(unittest.TestCase):
             with self.subTest(row=bad),self.assertRaises(ValueError):self.download(bad)
         with self.assertRaises(ValueError):self.download(row,limit=1000)
         self.assertEqual(list(self.target.iterdir()),[])
+
+    def test_only_exact_scan_reports_use_the_larger_member_limit(self):
+        # Scale down the per-member limits to exercise the real ZIP reader.
+        reports = ('scans.json', 'security-result.json')
+        with patch.object(stage, 'MAX_MEMBER', 64), patch.object(stage, 'MAX_REPORT', 96):
+            for name in reports:
+                row = self.make([(name, 'x' * 96)])
+                with self.assertRaisesRegex(ValueError, 'Expanded artifact'):
+                    self.download(row, {name: name})
+                self.download(row, {name: name}, report_members=reports)
+                self.assertEqual((self.target / name).stat().st_size, 96)
+                (self.target / name).unlink()
+                with self.assertRaisesRegex(ValueError, 'Expanded artifact'):
+                    self.download(self.make([(name, 'x' * 97)]), {name: name}, report_members=reports)
+            for name, dest in (('product.json', 'product.json'), ('other.json', 'scans.json'),
+                               ('security-result.json', 'other.json'), ('sub/scans.json', 'sub/scans.json')):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'Expanded artifact'):
+                    self.download(self.make([(name, 'x' * 65)]), {name: dest}, report_members=reports)
+            names = {'scans.json': 'scans.json', 'security-result.json': 'security-result.json'}
+            row = self.make([(name, 'x' * 96) for name in names])
+            with self.assertRaisesRegex(ValueError, 'Expanded artifact'):
+                self.download(row, names, limit=row['size_in_bytes'] + 191, report_members=reports)
 
     def test_missing_duplicate_traversal_and_special_members_reject(self):
         symlink=zipfile.ZipInfo('unselected');symlink.create_system=3;symlink.external_attr=(stat.S_IFLNK|0o777)<<16
@@ -97,7 +120,7 @@ class DiscoveredBoot(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory=Path(temp)/'stage';selected=[]
             def select(run,revision,name):selected.append(name);return (run,name)
-            def download(row,target,names,budget,limit):
+            def download(row,target,names,budget,limit,*,report_members=()):
                 for source,destination in names.items():
                     value=result if row==(7,'maestro-ci-result') else proof if row==(8,'maestro-ci-result') else dict(evidenceFiles={}) if row[1]=='maestro-inventory-binding' else dict(source_commit='a'*40,evidence_run_id=7) if row[1]=='maestro-qualification-state' else {}
                     (target/destination).write_text(json.dumps(value))
@@ -118,6 +141,7 @@ class StagePurpose(unittest.TestCase):
             self.assertEqual(set(download.call_args.args[2]),{'native-health.json','security-result.json','inputs.sha256',
                 'findings.json','source-policy.json','effective-policy.json','critical-applicability.json'})
             self.assertEqual(download.call_count,1)
+            self.assertEqual(download.call_args.kwargs['report_members'], ('security-result.json',))
             self.assertEqual(download.call_args.args[4],stage.CAP)
 
     def test_refresh_fetches_only_original_inputs_and_never_a_transport(self):
@@ -126,7 +150,9 @@ class StagePurpose(unittest.TestCase):
                 destination=Path(temporary)/'data';seen=[]
                 def select(run,revision,name):
                     self.assertNotIn('transport',name);return {'name':name}
-                def download(row,directory,names,budget,limit):
+                def download(row,directory,names,budget,limit,*,report_members=()):
+                    expected = ('scans.json', 'security-result.json') if row['name']=='maestro-security-report' else ()
+                    self.assertEqual(report_members, expected)
                     seen.append((row['name'],set(names)))
                     for source,target in names.items():
                         value={}

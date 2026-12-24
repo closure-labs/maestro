@@ -13,6 +13,8 @@ import tempfile
 
 REPO = 'closure-labs/maestro'
 CAP = 256 * 1024**2
+MAX_MEMBER = 64 * 1024**2
+MAX_REPORT = 96 * 1024**2
 
 
 def api(path):
@@ -47,7 +49,7 @@ def select(run, revision, name, alternate=None):
     return row
 
 
-def download(row, target, names, budget, limit):
+def download(row, target, names, budget, limit, *, report_members=()):
     import resource
     import zipfile
     if type(row['size_in_bytes']) is not int or not 0 < row['size_in_bytes'] <= limit or budget[0] + row['size_in_bytes'] > limit:
@@ -76,7 +78,13 @@ def download(row, target, names, budget, limit):
                 seen.add(entry.filename)
                 if entry.is_dir() or (names is not None and entry.filename not in names):
                     continue
-                cap_bytes = 64 * 1024**2 if names is not None else limit
+                # Only the allowlisted scan envelope and its full native result
+                # need extra space. Renaming a different member cannot opt in.
+                cap_bytes = limit
+                if names is not None:
+                    report = (entry.filename in report_members
+                              and names[entry.filename] == entry.filename)
+                    cap_bytes = MAX_REPORT if report else MAX_MEMBER
                 if not 0 < entry.file_size <= cap_bytes or budget[0] + entry.file_size > limit:
                     raise ValueError('Expanded artifact exceeds staging resource bound')
                 destination = target / (names[entry.filename] if names is not None else entry.filename)
@@ -111,7 +119,8 @@ def _stage(directory, run, attempt, revision, origin, refresh=False, discover_or
         report = {n:n for n in report_names}
         report.update({'inputs.sha256':'inputs.sha256','inventory/Cargo.lock':'Cargo.lock'} if refresh else
                       {n:n for n in ('findings.json','source-policy.json','effective-policy.json','critical-applicability.json')})
-        download(select(run, revision, 'maestro-security-report'), directory, report, budget, CAP)
+        download(select(run, revision, 'maestro-security-report'), directory, report, budget, CAP,
+                 report_members=('scans.json', 'security-result.json'))
         if result['boot']['disposition'] == 'verified-retained':
             if origin is None and discover_origin:
                 # Only locate immutable proof bytes. Native verification below
@@ -182,7 +191,7 @@ def stage_health(directory, run, revision, product=None):
             alternate=f'maestro-native-health-{identity}-{attempt}-{source}'
         row=(select(run,revision,'maestro-native-health',alternate=alternate) if alternate is not None
              else select(run,revision,'maestro-native-health'))
-        download(row,directory,{n:n for n in names},[0],CAP)
+        download(row, directory, {n:n for n in names}, [0], CAP, report_members=('security-result.json',))
     except BaseException:
         shutil.rmtree(directory);raise
 
