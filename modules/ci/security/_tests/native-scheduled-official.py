@@ -75,7 +75,7 @@ class Scheduled(unittest.TestCase):
         def lookup(name,path):return stage if name=='refresh_stage' else distribution if name=='refresh_distribution' else owner(name,path)
         output=Path(case.case.temp.name)/'fresh'
         def scan(bundle,destination,*args,**kwargs):
-            self.assertTrue(kwargs['scheduled']);events.append('one-refresh');Path(destination).mkdir()
+            self.assertIs(kwargs['scheduled'], True);events.append('one-refresh');Path(destination).mkdir()
             return dict(originalProducer={k:product[k] for k in ('runId','runAttempt','revision')},expiresAt=self.reuse['expiresAt'],sourceRevision=S,producer={})
         env=dict(self.env,NATIVE_REFRESH_REUSE_PRODUCT='',GITHUB_OUTPUT='',MAESTRO_NATIVE_PREPARE_POLICY=str(ROOT/'modules/ci/authority/_source/decision-policy.json'))
         argv=['refresh','--select-official-release','--policy-revision',P,'--output',str(output)]
