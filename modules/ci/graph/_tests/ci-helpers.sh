@@ -195,6 +195,10 @@ cat >"$qualification_bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "$1 $2" == "run list" ]]; then
+  if [[ ${FAKE_EXPIRE_DISCOVERY:-false} == true ]]; then
+    printf '88\n89\n90\n'
+    exit 0
+  fi
   jq -r '.id' "${FAKE_QUALIFICATION_ARTIFACTS:?}/77/metadata.json"
   [[ ${FAKE_SLOW_OLDER_RUN:-false} != true ]] || printf '88\n'
   exit 0
@@ -227,6 +231,11 @@ if [[ "$1" == api && "$2" == */artifacts ]]; then
   exit 0
 fi
 if [[ "$1" == api && "$2" == */actions/runs/* ]]; then
+  printf '%s\n' "${2##*/}" >>"${FAKE_QUALIFICATION_ARTIFACTS:?}/run-requests"
+  if [[ ${FAKE_EXPIRE_DISCOVERY:-false} == true ]]; then
+    python3 -c 'import os, time; time.sleep(max(0, float(os.environ["CI_OPERATION_DEADLINE"]) - time.monotonic()))'
+    exit 1
+  fi
   if [[ ${FAKE_SLOW_OLDER_RUN:-false} == true && ${2##*/} == 88 ]]; then
     sleep 30
     exit 1
@@ -242,7 +251,10 @@ if [[ "$1" == api && "$2" == */compare/* ]]; then
   printf '%s\n' '{"merge_base_commit":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
   exit 0
 fi
-if [[ "$1 $2" == 'attestation verify' ]]; then exit 0; fi
+if [[ "$1 $2" == 'attestation verify' ]]; then
+  [[ ${FAKE_INVALID_SIGNATURE:-false} != true ]]
+  exit 0
+fi
 exit 1
 EOF
 sed -i "1c#!${BASH}" "$qualification_bin/nix" "$qualification_bin/gh"
@@ -336,7 +348,37 @@ discovery_test_deadline=$(python3 -c 'import time; print(time.monotonic() + 10)'
 reset_qualification_artifacts
 [[ $(resolve_mode '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}') == qualify-media-reuse-evidence ]]
 reset_qualification_artifacts
-[[ $(resolve_mode '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-b"}}') == qualify-media ]]
+unrelated_graph='{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-b"}}'
+run_requests="$qualification_artifacts/run-requests"
+: >"$run_requests"
+[[ $(resolve_mode "$unrelated_graph") == qualify-media ]]
+# Check the discovery run and signed state, without rechecking the unrelated producers.
+[[ $(cat "$run_requests") == $'77\n77' ]]
+if FAKE_INVALID_SIGNATURE=true resolve_mode "$unrelated_graph"; then
+  echo 'Unrelated qualification inputs concealed an invalid signature.' >&2
+  exit 1
+fi
+
+# Either matching identity still requires the entire producer chain.
+mkdir -p "$qualification_artifacts/78"
+jq '.id = 78 | .head_branch = "untrusted"' "$qualification_artifacts/77/metadata.json" >"$qualification_artifacts/78/metadata.json"
+state="$qualification_artifacts/77/maestro-qualification-state/maestro-qualification-state.json"
+jq '.media_run_id = 78' "$state" >"$state.tmp"
+mv "$state.tmp" "$state"
+for partial in '{"media":{"installer":"/nix/store/media-a"},"evidence":{"system":"/nix/store/system-b"}}' \
+               '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}'; do
+  : >"$run_requests"
+  [[ $(resolve_mode "$partial") == qualify-media ]]
+  grep -qx 78 "$run_requests"
+done
+
+# Spend the shared deadline in the first lookup. Bypass only the outer
+# supervisor so its fresh-build fallback cannot mask a continued search.
+: >"$run_requests"
+discovery_test_deadline=$(python3 -c 'import time; print(time.monotonic() + 2)')
+[[ $(MAESTRO_RESOLVE_BOUNDED=true CI_OPERATION_DEADLINE="$discovery_test_deadline" \
+  FAKE_EXPIRE_DISCOVERY=true resolve_mode "$baseline_graph") == qualify-media ]]
+[[ $(cat "$run_requests") == 88 ]]
 
 # Route inspection binds its source to the actual checkout. These ordinary
 # source changes are deliberately ineligible for decision-only evidence reuse.

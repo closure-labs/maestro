@@ -84,6 +84,10 @@ verify_evidence_artifact() {
 if [[ "$allow_reuse" == true && "$force_build" != true ]]; then
   while read -r run_id; do
     [[ "$run_id" =~ ^[0-9]+$ ]] || continue
+    # A per-request timeout may still leave time for another candidate. Stop
+    # only when the shared discovery budget is spent, keeping partial matches.
+    expired=$(python3 -c 'import sys, time; print(int(time.monotonic() >= float(sys.argv[1])))' "$CI_OPERATION_DEADLINE")
+    (( expired == 0 )) || break
     run_is_trusted "$run_id" || continue
 
     state_dir=$(mktemp -d "${runner_temp}/maestro-state.XXXXXX")
@@ -94,6 +98,14 @@ if [[ "$allow_reuse" == true && "$force_build" != true ]]; then
 
     maestro-ci-verify-state "$state_dir/maestro-qualification-state.json" "$run_id" >/dev/null
     state_file="$state_dir/maestro-qualification-state.json"
+    # Only authenticated states can rule out reuse. Either match still
+    # requires every producer check before inspecting any payload.
+    candidate_media_input=$(jq -er .media_input "$state_file")
+    candidate_evidence_input=$(jq -er .evidence_input "$state_file")
+    if [[ $candidate_media_input != "$media_input" && $candidate_evidence_input != "$evidence_input" ]]; then
+      rm -rf -- "$state_dir"
+      continue
+    fi
     candidate_artifact_run_id=$(jq -r .artifact_run_id "$state_file")
     candidate_evidence_run_id=$(jq -r .evidence_run_id "$state_file")
     if ! jq -c '[
@@ -107,7 +119,7 @@ if [[ "$allow_reuse" == true && "$force_build" != true ]]; then
     candidate_media_matches=false
     candidate_evidence_matches=false
 
-    if [[ $(jq -r .media_input "$state_file") == "$media_input" ]] &&
+    if [[ $candidate_media_input == "$media_input" ]] &&
       [[ -n $(artifact_available "$candidate_artifact_run_id" maestro-installer) ]]; then
       candidate_media_matches=true
       if [[ -z "$media_candidate_run_id" ]]; then
@@ -116,7 +128,7 @@ if [[ "$allow_reuse" == true && "$force_build" != true ]]; then
       fi
     fi
 
-    if [[ $optional_payload_downloaded == false && $(jq -r .evidence_input "$state_file") == "$evidence_input" ]] &&
+    if [[ $optional_payload_downloaded == false && $candidate_evidence_input == "$evidence_input" ]] &&
       [[ -n $(artifact_available "$candidate_evidence_run_id" maestro-evidence) ]]; then
       optional_payload_downloaded=true
       evidence_dir=$(mktemp -d "${runner_temp}/maestro-evidence.XXXXXX")
