@@ -19,9 +19,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Paths explain changes, but cannot authorize dropping qualification. The native
-# resolver evaluates exact output/verifier identities and authenticates retained
-# evidence even for documentation-only candidates.
+# Only the next graph step may turn this hint into a route. It evaluates
+# both full product graphs and independently rechecks the event and paths.
+# Local invocations and fallback routing always return a complete native plan.
+if [[ -n ${GITHUB_OUTPUT:-} && -z ${MAESTRO_CI_ROUTE_OUTPUT:-} &&
+      ${GITHUB_EVENT_NAME:-} =~ ^(pull_request|merge_group)$ &&
+      ${FORCE_BUILD:-false} != true && ${FORCE_ARTIFACT:-false} != true ]] &&
+  pending=$(maestro-ci-graph --probe-repository-only --revision "${GITHUB_SHA:-}" \
+    --base-revision "${MERGE_BASE_SHA:-${PR_BASE_SHA:-}}"); then
+  printf 'Deferring product resolution until the repository-only graph comparison.\n' >&2
+  printf 'plan=%s\n' "$pending" >>"$GITHUB_OUTPUT"
+  exit 0
+fi
+
+# Paths alone never authorize dropping qualification.
 path_hint=$(GITHUB_OUTPUT='' maestro-ci-classify) || path_hint=unknown
 printf 'Changed-path hint: %s; qualification uses evaluated identities.\n' "$path_hint" >&2
 qualification_required=true

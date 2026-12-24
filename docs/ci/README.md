@@ -11,6 +11,9 @@ flowchart LR
   S[Incoming secret scan] --> V[Required CI verdict]
   P[Plan CI] --> A[Repository checks]
   P --> Q[Build, scan and boot appliance]
+  F[CI preflight] --> A
+  F --> Q
+  F --> V
   A --> E[Verify release evidence]
   Q --> E
   E --> G[Sign on protected main]
@@ -20,12 +23,29 @@ flowchart LR
   G --> V
 ```
 
-The seven jobs include the reusable incoming secret scan. Repository checks run
-one complete `nix flake check`, formatting and all twenty recorded obligations;
-the same runner binds the completed audit to the evaluated candidate. Build,
-installer assembly, inventory generation, fresh scanning and boot verification
-share a second runner and Nix store. They run sequentially and stop on failure.
-Independent audit and product work can run in parallel after planning.
+CI preflight runs alongside planning. In addition to linting workflows and
+shell scripts, it applies the production Determinate patch to a copy of the
+locked source file with zero fuzz. A failed hunk during a lock refresh requires
+reviewing the upstream change and patch before retrying. Preflight also runs
+the release staging and health CLI fixtures with synthetic evidence. The full
+security audit requires the same fixture derivation and separately tests large
+reports. Separate runners may each realize that derivation.
+
+For a same-repository PR or a main merge group that only touches allowlisted
+paths, routing can defer the qualification lookup. The initial marker binds
+the event revisions and cannot authorize a job skip. Graph planning checks
+the checkout again, compares both product graphs and binds the evaluated
+derivations. Only a verified match can take the repository-only path, which
+still requires the full audit and a fresh proof check at the verdict. A
+product change or unsupported base requires a new full qualification and
+state pointer. Invalid candidates and inconsistent markers fail planning.
+
+After planning and preflight succeed, the audit and product jobs can run in
+parallel. Repository checks run one complete `nix flake check`, formatting and
+all twenty recorded obligations. The same runner binds the completed audit to
+the evaluated candidate. Appliance builds, installer assembly, inventory
+generation, fresh scanning and boot verification share a second runner and Nix
+store. They run sequentially and stop on failure.
 
 Local manifests still verify derivations, output paths, NAR hashes, native index
 bytes, graph digest and workflow attempt. They do not export appliance/installer

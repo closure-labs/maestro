@@ -22,7 +22,7 @@ class NativePlan(unittest.TestCase):
     def execute(self, *, active=True, unknown_base=False, legacy=False, unmapped=False,
                 force=False, fork=False, validate_only=False, retained=False, bad_native=False, interrupted=False,
                 bad_candidate='', event_name='workflow_dispatch', changed_paths=None, product_change=None,
-                event_change=None, verify_tampering=False):
+                event_change=None, verify_tampering=False, probe=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null',
@@ -142,7 +142,7 @@ assert os.environ['FORCE_ARTIFACT'] == 'true'
 assert os.environ['ALLOW_REUSE'] == 'false'
 if os.environ['FIXTURE_INTERRUPT'] == 'true':
     raise SystemExit(1)
-value=json.loads(os.environ['CI_PLAN'])
+value=json.loads(os.environ['FIXTURE_FULL_PLAN'])
 value.update(schema_version=4, retained_evidence=None)
 value['qualification'].update(required=True,mode='qualify-media',artifact_run_id=99,
     media_run_id=99,evidence_run_id=99,media_input='a'*64,evidence_input='b'*64)
@@ -165,7 +165,25 @@ Path('maestro-qualification-state.json').write_text(json.dumps(
                        PR_BASE_SHA=base_revision if event_name == 'pull_request' else '', PUSH_BASE_SHA='',
                        FORCE_BUILD=str(force).lower(), FORCE_ARTIFACT=str(force).lower(),
                        GRAPH_FORK=str(fork).lower(), VALIDATE_ONLY=str(validate_only).lower(),
-                       CI_PLAN=json.dumps(initial))
+                       CI_PLAN=json.dumps(initial), FIXTURE_FULL_PLAN=json.dumps(initial))
+            if probe == 'reject':
+                rejected = subprocess.run(['maestro-ci-graph', '--probe-repository-only', '--revision', revision,
+                                           '--base-revision', base_revision], cwd=root, env=env,
+                                          capture_output=True, text=True)
+                self.assertEqual(rejected.returncode, 1, rejected.stderr)
+                self.assertFalse(rejected.stdout)
+            elif probe:
+                pending = root / 'route-output'
+                routed = subprocess.run(['bash', str((SOURCE / 'route-plan.sh').resolve())], cwd=root,
+                                        env=dict(env, GITHUB_OUTPUT=str(pending), MAESTRO_CI_ROUTE_OUTPUT=''),
+                                        capture_output=True, text=True)
+                self.assertEqual(routed.returncode, 0, routed.stderr)
+                key, marker = pending.read_text().strip().split('=', 1)
+                self.assertEqual(key, 'plan')
+                self.assertEqual(json.loads(marker), graph.deferred_route(revision, base_revision))
+                if probe == 'tamper':
+                    marker = json.dumps(dict(json.loads(marker), baseRevision=revision))
+                env['CI_PLAN'] = marker
             result = subprocess.run(['bash', str((SOURCE / 'plan.sh').resolve())], cwd=root, env=env,
                                     capture_output=True, text=True)
             plan_file, route_file = root / 'ci-graph/plan.json', root / 'ci-graph/route.json'
@@ -265,6 +283,50 @@ Path('maestro-qualification-state.json').write_text(json.dumps(
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn('manifest_sha256', outputs)
                 self.assertNotIn('route_plan', outputs)
+
+    def test_deferred_route_still_requires_full_graph_proof(self):
+        for event in ('pull_request', 'merge_group'):
+            with self.subTest(event=event):
+                result, plan, final, state, outputs, _, _ = self.execute(
+                    event_name=event, probe='defer', interrupted=True, verify_tampering=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(final, graph.REPOSITORY_ONLY_ROUTE)
+                self.assertEqual(json.loads(outputs['route_plan']), final)
+                self.assertIsNone(state)
+                self.assertTrue(plan['completeValidationRequired'])
+                self.assertFalse(plan['evidenceReuseAuthorized'])
+                self.assertEqual(plan['repositoryOnly']['event'], event)
+
+    def test_rejected_probe_leaves_regular_routing_in_place(self):
+        for case in ({'force': True}, {'fork': True}, {'event_change': 'head'},
+                     {'changed_paths': ['.github/workflows/ci.yml']},
+                     {'changed_paths': ['.github/workflows/codeql.yml'], 'event_change': 'workflow'},
+                     {'changed_paths': ['docs/change.md', 'flake.lock']}):
+            with self.subTest(case=case):
+                result, _, final, _, _, _, _ = self.execute(event_name='pull_request', probe='reject', **case)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(final['qualification']['mode'], 'qualify-media')
+
+    def test_unproven_deferred_route_requires_new_native_producer(self):
+        for case in ({'unknown_base': True}, {'product_change': 'target'}, {'product_change': 'policy'},
+                     {'product_change': 'transport'}, {'product_change': 'aspect'}):
+            with self.subTest(case=case):
+                result, plan, final, state, outputs, revision, _ = self.execute(
+                    event_name='merge_group', probe='defer', **case)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(plan['routeRegenerated'])
+                self.assertIsNone(plan['repositoryOnly'])
+                self.assertEqual(state, {'source_commit': revision, 'artifact_run_id': 99})
+                self.assertEqual(final['qualification']['mode'], 'qualify-media')
+                self.assertEqual(json.loads(outputs['route_plan']), final)
+        for case in ({'unknown_base': True, 'interrupted': True}, {'bad_candidate': 'evaluation'},
+                     {'product_change': 'target', 'bad_native': True}, {'probe': 'tamper'}):
+            with self.subTest(case=case):
+                result, _, _, _, outputs, _, _ = self.execute(
+                    event_name='pull_request', **dict({'probe': 'defer'}, **case))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('route_plan', outputs)
+                self.assertNotIn('manifest_sha256', outputs)
 
     def test_repository_only_changes_skip_without_retained_evidence(self):
         for event, paths in (

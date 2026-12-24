@@ -157,7 +157,8 @@ def checkout_context(revision, base_revision):
     repository = os.environ.get('GITHUB_REPOSITORY')
     event_name = os.environ.get('GITHUB_EVENT_NAME')
     event_path = os.environ.get('GITHUB_EVENT_PATH')
-    require(repository and event_path and event_name in ('pull_request', 'merge_group')
+    require(SHA.fullmatch(revision or '') and SHA.fullmatch(base_revision or '')
+            and repository and event_path and event_name in ('pull_request', 'merge_group')
             and revision == os.environ.get('GITHUB_SHA') and revision != base_revision,
             'Repository-only requires the current PR or merge-group revision')
     require(os.environ.get('FORCE_BUILD') != 'true' and os.environ.get('FORCE_ARTIFACT') != 'true',
@@ -193,15 +194,26 @@ def checkout_context(revision, base_revision):
     return event_name, repository, paths
 
 
+def repository_only_candidate(revision, base_revision):
+    event, repository, paths = checkout_context(revision, base_revision)
+    require(paths and all(path in REPOSITORY_ONLY_PATHS or (path.startswith('docs/') and path.endswith('.md'))
+                          for path in paths), 'Changed paths are outside the repository-only scope')
+    return event, repository, paths
+
+
+def deferred_route(revision, base_revision):
+    # Deliberately not a valid qualification plan. Only graph planning can
+    # replace this marker with a verified repository-only route.
+    return {'deferQualification': True, 'candidateRevision': revision, 'baseRevision': base_revision}
+
+
 def repository_only_proof(candidate, base, value):
     require(not value['fallbackReasons'], 'Graph comparison requires full qualification')
     candidate_product, base_product = product_graph(candidate), product_graph(base)
     product_digest = digest(candidate_product)
     require(product_digest == digest(base_product), 'Product graph differs')
-    event, repository, paths = checkout_context(value['candidateRevision'], value['baseRevision'])
-    require(paths and paths == value['changedInputs']
-            and all(path in REPOSITORY_ONLY_PATHS or (path.startswith('docs/') and path.endswith('.md'))
-                    for path in paths), 'Changed paths are outside the repository-only scope')
+    event, repository, paths = repository_only_candidate(value['candidateRevision'], value['baseRevision'])
+    require(paths == value['changedInputs'], 'Repository-only inputs differ from the checkout')
     return {'kind': 'graph-equivalent-repository-only', 'event': event, 'repository': repository,
             'candidateRevision': value['candidateRevision'], 'baseRevision': value['baseRevision'],
             'candidateGraphSha256': value['candidateGraphSha256'], 'baseGraphSha256': value['baseGraphSha256'],
@@ -295,10 +307,18 @@ def main():
     parser.add_argument('--derivations', type=Path)
     parser.add_argument('--validate-only', action='store_true')
     parser.add_argument('--allow-repository-only', action='store_true')
+    parser.add_argument('--probe-repository-only', action='store_true')
     parser.add_argument('--verify-repository-only', type=Path)
     parser.add_argument('--route-regenerated', action='store_true')
     parser.add_argument('--routing-fallback-reason', action='append', default=[])
     args = parser.parse_args()
+    if args.probe_repository_only:
+        try:
+            repository_only_candidate(args.revision, args.base_revision)
+        except (AttributeError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
+            return 1
+        print(json.dumps(deferred_route(args.revision, args.base_revision), separators=(',', ':')))
+        return 0
     if args.verify_repository_only is not None:
         try:
             verify_repository_only(args.verify_repository_only)
@@ -316,9 +336,15 @@ def main():
         value = plan(candidate, base, args.revision, args.base_revision, inputs, args.force, args.fork)
         route = json.loads(args.route_plan.read_text()) if args.route_plan else None
         repository_only = None
-        if (args.allow_repository_only and args.route_plan and args.derivations and isinstance(route, dict)
-                and route.get('schema_version') == 4 and route.get('qualification', {}).get('required') is True
-                and route.get('publish_required') is False):
+        deferred = (isinstance(route, dict) and route.get('deferQualification') is True
+                    and route == deferred_route(args.revision, args.base_revision))
+        if isinstance(route, dict) and 'deferQualification' in route and not deferred:
+            parser.exit(1, 'Deferred qualification marker does not match the checkout.\n')
+        if (args.allow_repository_only and not args.route_regenerated and args.route_plan
+                and args.derivations and isinstance(route, dict)
+                and (deferred or (route.get('schema_version') == 4
+                                  and route.get('qualification', {}).get('required') is True
+                                  and route.get('publish_required') is False))):
             try:
                 repository_only = repository_only_proof(candidate, base, value)
             except (AttributeError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
@@ -336,4 +362,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
