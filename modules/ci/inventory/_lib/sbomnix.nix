@@ -53,8 +53,12 @@ let
     patches = [
       ../_source/sbomnix-materialize-metadata.patch
       ../_source/sbomnix-root-nixpkgs.patch
+      ../_source/sbomnix-batch-derivers.patch
     ];
-    pythonImportsCheck = ["sbomnix" "nixmeta"];
+    postPatch = ''
+      cp ${../_source/deriver_batch.py} src/sbomnix/deriver_batch.py
+    '';
+    pythonImportsCheck = ["sbomnix" "sbomnix.deriver_batch" "nixmeta"];
     # Upstream tests require network access. Our offline contract checks run separately.
     doCheck = false;
   });

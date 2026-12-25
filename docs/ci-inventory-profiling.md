@@ -16,6 +16,21 @@ assembly with its original exit code. Reusing evidence runs neither tool.
 Use the existing `stages.jsonl` and `inventory.resources.json` for the wider
 assembly phase and resource usage.
 
+## Derivation lookups
+
+The packaged sbomnix groups at most 32 uncached output paths per
+`nix derivation show` query. Nix returns a set of derivations. Each result
+must identify an existing local derivation, and the returned output paths
+must give every requested path exactly one owner. The scanner ignores
+unrequested siblings and processes the inputs in the original order.
+
+If a query fails or ownership cannot be established, the scanner divides
+that group in half. Singletons retain the original lookup, including its
+handling of unknown and missing derivations. The initial target lookup,
+dependency traversal, metadata, enrichment and inventory validation are
+unchanged. The packaged scanner participates in the evidence identity, so
+adopting the patch requires fresh evidence.
+
 ## Optional client trace
 
 For a controlled experiment, point the dedicated staging branch and a
