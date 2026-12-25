@@ -13,6 +13,21 @@ No ruleset, review policy, publication flag, cache trust or findings acceptance
 changes here. The local `ci:flake:validate` task remains a developer convenience;
 there is no second automatic ordinary-flake workflow.
 
+## Timing the security fixtures
+
+Within the single `security-fixtures` derivation, preparation, contract and
+preflight tests run in separate writable source trees, homes and temporary
+directories. The runner uses at most three workers and respects
+`NIX_BUILD_CORES`. With one core the same groups run in sequence.
+Each group reports its duration and exit status. A failure in any group
+fails the derivation. Run the isolated failure and workspace checks with
+`bash modules/ci/security/_tests/group-contract.sh`.
+
+Use the audit artifact's `timings.summary.json` for the flake-check phase.
+For individual builds, match `nix.build.result` records in the flake-check
+Nix events by derivation path and compare their start and stop times.
+Group durations overlap when workers run concurrently.
+
 ## Recorded parity, not a permanent extra layer
 
 Run 41579547621 attempt 1 on PR merge candidate

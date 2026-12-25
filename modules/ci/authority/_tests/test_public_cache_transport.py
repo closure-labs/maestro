@@ -211,7 +211,9 @@ class PublicTransport(unittest.TestCase):
         self.server.socket = tls.wrap_socket(self.server.socket, server_side=True)
         self.proxy = Proxy(('127.0.0.1', 0), Tunnel)
         self.proxy.target = self.server.server_address
-        self.threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in (self.server, self.proxy)]
+        # Reduce idle shutdown waits without changing request or worker deadlines.
+        self.threads = [threading.Thread(target=s.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True)
+                        for s in (self.server, self.proxy)]
         for thread in self.threads:
             thread.start()
         proxy = f'http://127.0.0.1:{self.proxy.server_address[1]}'
