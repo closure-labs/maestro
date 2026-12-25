@@ -49,8 +49,11 @@ The plan's `media_run_id` selects the available installer archive. In the
 signed state, `media_run_id` and `media_source_commit` identify the original
 executed boot, even after successive inventory refreshes. The resolver checks
 that producer's signed state and media identity without fetching its old ISO.
-An unavailable or indirect origin requires fresh media qualification. The
-retained installer still undergoes full inventory and boot verification.
+On main, the original producer's installer archive must also be available
+for release staging. An unavailable or indirect origin requires fresh media
+qualification. A discovery timeout selects a fresh build, while a rejected
+signature stops the run. The retained installer still undergoes full inventory
+and boot verification.
 
 On an inventory refresh, the full installer check runs alongside sbomnix.
 The generator works on the pinned appliance in a private directory without

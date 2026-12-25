@@ -256,6 +256,7 @@ if [[ "$1" == api && "$2" == */compare/* ]]; then
   exit 0
 fi
 if [[ "$1 $2" == 'attestation verify' ]]; then
+  [[ ${FAKE_ORIGIN_TIMEOUT:-false} != true || $3 != */origin/* ]] || exit 124
   [[ ${FAKE_INVALID_ORIGIN:-false} != true || $3 != */origin/* ]]
   [[ ${FAKE_INVALID_SIGNATURE:-false} != true ]]
   exit 0
@@ -331,6 +332,7 @@ resolve_mode() {
       GITHUB_OUTPUT="$output" \
       GITHUB_REPOSITORY=example/maestro \
       GITHUB_RUN_ID=99 \
+      GITHUB_REF="${FAKE_QUALIFICATION_REF:-refs/heads/staging}" \
       GITHUB_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
       "$MAESTRO_CI_RESOLVE_QUALIFICATION" >/dev/null || exit $?
   ) || return $?
@@ -370,6 +372,14 @@ for assembly in 77 99; do
     .media_run_id == 76 and .media_source_commit == $sha and .artifact_run_id == $assembly
   ' "$qualification_work/maestro-qualification-state.json" >/dev/null
 done
+# Release staging requires the original producer's ISO. Main must build
+# fresh media if it is gone, even when ordinary CI has a verified copy.
+[[ $(FAKE_QUALIFICATION_REF=refs/heads/main resolve_mode "$baseline_graph") == qualify-media-reuse-evidence ]]
+mkdir -p "$qualification_artifacts/76/maestro-installer"
+[[ $(FAKE_QUALIFICATION_REF=refs/heads/main resolve_mode "$baseline_graph") == reuse ]]
+touch "$qualification_artifacts/76/maestro-installer/.expired"
+[[ $(FAKE_QUALIFICATION_REF=refs/heads/main resolve_mode "$baseline_graph") == qualify-media-reuse-evidence ]]
+[[ $(FAKE_ORIGIN_TIMEOUT=true resolve_mode "$baseline_graph") == qualify-media ]]
 if FAKE_INVALID_ORIGIN=true resolve_mode "$baseline_graph"; then
   echo 'Invalid boot origin attestation accepted.' >&2
   exit 1

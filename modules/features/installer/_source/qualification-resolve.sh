@@ -75,13 +75,19 @@ run_is_trusted() {
 direct_boot_origin() {
   local origin=$1 revision=$2 pointer=$3
   # A legacy refresh could point at another refresh. Only carry forward a
-  # signed, matching fresh boot. Its large archive need not still exist.
+  # signed, matching fresh boot. Release staging on main additionally needs
+  # the executed producer's own archive, even if CI can use a newer copy.
   if [[ $origin != "$run_id" ]]; then
     mkdir "$state_dir/origin" || exit 2
     gh run download "$origin" --repo "$GITHUB_REPOSITORY" --name maestro-qualification-state \
       --dir "$state_dir/origin" >/dev/null 2>&1 || return 1
     pointer="$state_dir/origin/maestro-qualification-state.json"
-    maestro-ci-verify-state "$pointer" "$origin" >/dev/null || exit 2
+    # Preserve the bounded supervisor's timeout status. Any other failure
+    # remains fatal, including a rejected attestation.
+    maestro-ci-verify-state "$pointer" "$origin" >/dev/null || exit "$?"
+    if [[ ${GITHUB_REF:-} == refs/heads/main && $origin != "$candidate_artifact_run_id" ]]; then
+      [[ -n $(artifact_available "$origin" maestro-installer) ]] || return 1
+    fi
   fi
   jq -e --argjson run "$origin" --arg sha "$revision" --arg media "$media_input" '
     (.mode | IN("qualify-media", "qualify-media-reuse-evidence")) and
