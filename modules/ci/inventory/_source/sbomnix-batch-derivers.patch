@@ -1,0 +1,61 @@
+--- a/src/sbomnix/nix.py
++++ b/src/sbomnix/nix.py
+@@ -12,6 +12,7 @@
+ 
+ from common.utils import LOG, LOG_SPAM, exec_cmd, nix_cmd, parse_nix_derivation_show
+ from sbomnix.cpe import CPE
++from sbomnix.deriver_batch import batches
+ from sbomnix.derivation import load
+ 
+ ###############################################################################
+@@ -60,7 +61,12 @@
+             drv_obj.add_output_path(nixpath)
+             self._add_cached(nixpath, drv=drv_obj)
+ 
+-    def add_path(self, nixpath):
++    def add_paths(self, paths):
++        for batch, known in batches(paths, _show_derivers, self._is_cached):
++            for path in batch:
++                self.add_path(path, known.get(path))
++
++    def add_path(self, nixpath, drv_path=None):
+         """Add the derivation referenced by a store path (nixpath)"""
+         LOG.log(LOG_SPAM, nixpath)
+         if self._is_cached(nixpath):
+@@ -71,7 +77,8 @@
+                 f"path `{nixpath}` does not exist - cannot load "
+                 "derivations referenced from it"
+             )
+-        drv_path = find_deriver(nixpath)
++        if drv_path is None:
++            drv_path = find_deriver(nixpath)
+         if not drv_path:
+             LOG.log(LOG_SPAM, "No deriver found for: '%s", nixpath)
+             self._add_cached(nixpath, drv=None)
+@@ -85,6 +92,14 @@
+ 
+ 
+ ###############################################################################
++
++
++def _show_derivers(paths):
++    cmd = nix_cmd("derivation", "show", *paths)
++    ret = exec_cmd(cmd, raise_on_error=False, log_error=False)
++    if not ret:
++        return {}
++    return parse_nix_derivation_show(ret.stdout, store_path_hint=paths[0])
+ 
+ 
+ def find_deriver(path):
+--- a/src/sbomnix/sbomdb.py
++++ b/src/sbomnix/sbomdb.py
+@@ -115,8 +115,7 @@
+             paths = set(src_paths + target_paths)
+         # Populate store based on the dependencies
+         store = Store(self.buildtime, include_cpe=self.include_cpe)
+-        for path in paths:
+-            store.add_path(path)
++        store.add_paths(paths)
+         self.df_sbomdb = store.to_dataframe()
+         # Join with meta information
+         if include_meta:
