@@ -26,9 +26,9 @@ concurrency:
 jobs:
   watch:
     if: github.repository == 'closure-labs/maestro' && github.ref == 'refs/heads/main'
-    uses: closure-labs/.github/.github/workflows/upstream-worker.yml@4bdfa31e097fcb21ab843ee4b213113bac77022a
+    uses: closure-labs/.github/.github/workflows/upstream-worker.yml@25f4b5ee14cda0bf60eff08f7a1186079c29bd5d
     with:
-      revision: '4bdfa31e097fcb21ab843ee4b213113bac77022a'
+      revision: '25f4b5ee14cda0bf60eff08f7a1186079c29bd5d'
       dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
       force: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
     secrets:
