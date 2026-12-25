@@ -43,6 +43,7 @@ evidence_input=$(jq -er .evidence_input <<<"$inputs")
 mode=qualify-media
 artifact_run_id=$GITHUB_RUN_ID
 media_run_id=$GITHUB_RUN_ID
+state_media_run_id=$GITHUB_RUN_ID
 evidence_run_id=$GITHUB_RUN_ID
 state_evidence_run_id=$GITHUB_RUN_ID
 artifact_source_commit=$GITHUB_SHA
@@ -56,7 +57,8 @@ CI_OPERATION_DEADLINE=$(python3 -c 'import sys; print(min(map(float, sys.argv[1:
 optional_payload_downloaded=false
 
 media_candidate_run_id=
-media_candidate_source_commit=
+media_origin_run_id=
+media_origin_commit=
 evidence_candidate_run_id=
 
 artifact_available() {
@@ -68,6 +70,24 @@ artifact_available() {
 
 run_is_trusted() {
   maestro-ci-trusted-run "$1" "${2:-}" >/dev/null
+}
+
+direct_boot_origin() {
+  local origin=$1 revision=$2 pointer=$3
+  # A legacy refresh could point at another refresh. Only carry forward a
+  # signed, matching fresh boot. Its large archive need not still exist.
+  if [[ $origin != "$run_id" ]]; then
+    mkdir "$state_dir/origin" || exit 2
+    gh run download "$origin" --repo "$GITHUB_REPOSITORY" --name maestro-qualification-state \
+      --dir "$state_dir/origin" >/dev/null 2>&1 || return 1
+    pointer="$state_dir/origin/maestro-qualification-state.json"
+    maestro-ci-verify-state "$pointer" "$origin" >/dev/null || exit 2
+  fi
+  jq -e --argjson run "$origin" --arg sha "$revision" --arg media "$media_input" '
+    (.mode | IN("qualify-media", "qualify-media-reuse-evidence")) and
+    .media_input == $media and .artifact_run_id == $run and .media_run_id == $run and
+    .source_commit == $sha and .artifact_source_commit == $sha and .media_source_commit == $sha
+  ' "$pointer" >/dev/null
 }
 
 verify_evidence_artifact() {
@@ -119,12 +139,18 @@ if [[ "$allow_reuse" == true && "$force_build" != true ]]; then
     candidate_media_matches=false
     candidate_evidence_matches=false
 
+    candidate_origin=$(jq -er .media_run_id "$state_file")
+    candidate_revision=$(jq -er .media_source_commit "$state_file")
     if [[ $candidate_media_input == "$media_input" ]] &&
-      [[ -n $(artifact_available "$candidate_artifact_run_id" maestro-installer) ]]; then
+      [[ -n $(artifact_available "$candidate_artifact_run_id" maestro-installer) ]] &&
+      direct_boot_origin "$candidate_origin" "$candidate_revision" "$state_file"; then
       candidate_media_matches=true
       if [[ -z "$media_candidate_run_id" ]]; then
+        # Transport uses the exact signed assembly whose archive we checked.
+        # A refreshed assembly may itself have retained an earlier QEMU boot.
         media_candidate_run_id=$candidate_artifact_run_id
-        media_candidate_source_commit=$(jq -r .artifact_source_commit "$state_file")
+        media_origin_run_id=$candidate_origin
+        media_origin_commit=$candidate_revision
       fi
     fi
 
@@ -145,11 +171,12 @@ if [[ "$allow_reuse" == true && "$force_build" != true ]]; then
     if [[ "$candidate_media_matches" == true && "$candidate_evidence_matches" == true ]]; then
       mode=reuse
       artifact_run_id=$candidate_artifact_run_id
-      media_run_id=$(jq -r .media_run_id "$state_file")
+      media_run_id=$media_candidate_run_id
+      state_media_run_id=$media_origin_run_id
       evidence_run_id=$candidate_evidence_run_id
       state_evidence_run_id=$candidate_evidence_run_id
       artifact_source_commit=$(jq -r .artifact_source_commit "$state_file")
-      media_source_commit=$(jq -r .media_source_commit "$state_file")
+      media_source_commit=$media_origin_commit
       producer_event=$(jq -r .producer_event "$state_file")
       rm -rf -- "$state_dir"
       break
@@ -169,14 +196,15 @@ if [[ "$mode" == qualify-media ]]; then
   if [[ -n "$media_candidate_run_id" ]]; then
     mode=refresh-evidence
     media_run_id=$media_candidate_run_id
-    media_source_commit=$media_candidate_source_commit
+    state_media_run_id=$media_origin_run_id
+    media_source_commit=$media_origin_commit
   elif [[ -n "$evidence_candidate_run_id" ]]; then
     mode=qualify-media-reuse-evidence
     evidence_run_id=$evidence_candidate_run_id
   fi
 fi
 
-jq -n --arg mode "$mode" --arg media_input "$media_input" --arg evidence_input "$evidence_input" --arg source_commit "$GITHUB_SHA" --arg artifact_source_commit "$artifact_source_commit" --arg media_source_commit "$media_source_commit" --arg producer_event "$producer_event" --argjson artifact_run_id "$artifact_run_id" --argjson media_run_id "$media_run_id" --argjson evidence_run_id "$state_evidence_run_id" '{schema_version:5,mode:$mode,media_input:$media_input,evidence_input:$evidence_input,source_commit:$source_commit,artifact_source_commit:$artifact_source_commit,media_source_commit:$media_source_commit,producer_event:$producer_event,artifact_run_id:$artifact_run_id,media_run_id:$media_run_id,evidence_run_id:$evidence_run_id}' >maestro-qualification-state.json
+jq -n --arg mode "$mode" --arg media_input "$media_input" --arg evidence_input "$evidence_input" --arg source_commit "$GITHUB_SHA" --arg artifact_source_commit "$artifact_source_commit" --arg media_source_commit "$media_source_commit" --arg producer_event "$producer_event" --argjson artifact_run_id "$artifact_run_id" --argjson media_run_id "$state_media_run_id" --argjson evidence_run_id "$state_evidence_run_id" '{schema_version:5,mode:$mode,media_input:$media_input,evidence_input:$evidence_input,source_commit:$source_commit,artifact_source_commit:$artifact_source_commit,media_source_commit:$media_source_commit,producer_event:$producer_event,artifact_run_id:$artifact_run_id,media_run_id:$media_run_id,evidence_run_id:$evidence_run_id}' >maestro-qualification-state.json
 
 maestro-ci-validate-state maestro-qualification-state.json
 

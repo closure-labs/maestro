@@ -40,6 +40,18 @@ precedes a 120-second fetch. Local builds, remote builders and build fallback ar
 disabled, signatures are required, and derivation paths are rejected. No flake
 evaluation or build is added to the cache attempt.
 
+Some versions of `nix-store --realise --dry-run` return success and report
+unknown paths alongside a partial download plan. That diagnostic only declines
+the optional fetch. An inconclusive probe still uses the bounded fetch and
+the same authenticated fallback.
+
+The plan's `media_run_id` selects the available installer archive. In the
+signed state, `media_run_id` and `media_source_commit` identify the original
+executed boot, even after successive inventory refreshes. The resolver checks
+that producer's signed state and media identity without fetching its old ISO.
+An unavailable or indirect origin requires fresh media qualification. The
+retained installer still undergoes full inventory and boot verification.
+
 Every successful local/cache path still passes the existing exact root/NAR
 verification. A mismatching NAR is an integrity failure, never a cache miss.
 Unused artifact parts are not fetched or validated on a local/cache hit; the
