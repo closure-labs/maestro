@@ -28,6 +28,8 @@
           export MAESTRO_SBOMNIX=${lib.getExe packages.sbomnix}
           bash ${../checks/_tests/sbomnix-runtime.sh}
           bash ${../checks/_tests/sbomnix-lock-root.sh}
+          MAESTRO_PROFILE_CLIENT=${./_source/profile-client.py} \
+            ${pkgs.python3}/bin/python3 -I -B ${./_tests/test_inventory_profile.py}
           touch "$out"
         '';
     };

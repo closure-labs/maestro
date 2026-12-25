@@ -195,6 +195,38 @@ class Assembly(unittest.TestCase):
                 else:
                     self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(list(iso.iterdir()), [])  # no accidental write through the output link
+                diagnostics = root / 'tmp' / 'maestro-qualification-diagnostics'
+                self.assertFalse((diagnostics / 'generation.jsonl').exists())
+                if existing == 'matching':
+                    self.check_fresh_generation(root, source, env, diagnostics)
+
+    def check_fresh_generation(self, root, source, env, diagnostics):
+        supply = root / 'xen-orchestra-supply-protector'
+        supply.mkdir()
+        for document in ('assertion.json', 'xen-orchestra.spdx.json', 'xen-orchestra.cdx.json'):
+            (supply / document).write_text('{}')
+        (supply / 'SHA256SUMS').write_text(transfer.file_digest(supply / 'assertion.json') + '  assertion.json\n')
+        tool = root / 'sbomnix/bin/sbomnix'
+        tool.parent.mkdir(parents=True)
+        for path, body in {
+            tool: 'touch sbom.spdx.json sbom.cdx.json; exit "$SBOM_EXIT"',
+            root / 'bin/maestro-ci-security-inventory': 'exit 72',
+        }.items():
+            path.write_text('#!' + shutil.which('bash') + '\n' + body + '\n')
+            path.chmod(0o700)
+        for status in (71, 0):
+            with self.subTest(sbomnix=status):
+                context = dict(env, SBOM_EXIT=str(status), QUALIFICATION_MODE='qualify-media',
+                               GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/main')
+                result = subprocess.run(['bash', str(source)], env=context, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, status or 72, result.stderr)
+                self.assertFalse((diagnostics / 'nix-client.json').exists())
+        rows = [json.loads(line) for line in (diagnostics / 'generation.jsonl').read_text().splitlines()]
+        self.assertEqual([(row['phase'], row['exitCode']) for row in rows],
+                         [('sbomnix', 71), ('sbomnix', 0), ('enrichment', 72)])
+        for row in rows:
+            self.assertGreaterEqual(row['elapsedMilliseconds'], 0)
+            self.assertEqual(set(row), {'phase', 'elapsedMilliseconds', 'exitCode'})
 
 
 class ConsolidatedWorkflow(unittest.TestCase):

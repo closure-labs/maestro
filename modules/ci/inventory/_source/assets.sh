@@ -28,6 +28,19 @@ stage_begin() {
   stage=$1
   stage_started=$(date +%s)
 }
+# Measure only actual generation. The diagnostic must never replace a tool's
+# exit status or cause another attempt. Keep command arguments out of it.
+time_inventory() {
+  local phase=$1 started elapsed status=0
+  shift
+  started=$(date +%s%3N)
+  "$@" || status=$?
+  elapsed=$(( $(date +%s%3N) - started ))
+  jq -cn --arg phase "$phase" --argjson elapsedMilliseconds "$elapsed" --argjson exitCode "$status" \
+    '{phase:$phase,elapsedMilliseconds:$elapsedMilliseconds,exitCode:$exitCode}' \
+    >>"$diagnostics/generation.jsonl" || echo 'Inventory timing unavailable' >&2
+  return "$status"
+}
 manifest=
 sbom_work=
 cleanup() {
@@ -96,11 +109,15 @@ else
   sbom_work=$(mktemp -d "${runner_temp}/maestro-sbom.XXXXXX")
   (
     cd "$sbom_work"
-    "$sbomnix_out/bin/sbomnix" "$flake_ref#packages.x86_64-linux.distribution-inventory"
+    profile=()
+    if [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REF:-} == refs/heads/codex/staging/otel-pilot ]]; then
+      profile=("${MAESTRO_PROFILE_PYTHON:?}" -I -B "${MAESTRO_PROFILE_CLIENT:?}" "$diagnostics/nix-client.json")
+    fi
+    time_inventory sbomnix "${profile[@]}" "$sbomnix_out/bin/sbomnix" "$flake_ref#packages.x86_64-linux.distribution-inventory"
   )
   mv "$sbom_work/sbom.spdx.json" maestro-system.spdx.json
   mv "$sbom_work/sbom.cdx.json" maestro-system.cdx.json
-  maestro-ci-security-inventory maestro-system.cdx.json xen-orchestra-supply.cdx.json
+  time_inventory enrichment maestro-ci-security-inventory maestro-system.cdx.json xen-orchestra-supply.cdx.json
 
   xo_version=$(jq -er .subject.version xen-orchestra-supply.assertion.json)
   xo_document_namespace=$(jq -er .documentNamespace xen-orchestra-supply.spdx.json)
