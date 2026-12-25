@@ -111,7 +111,7 @@ in {
   decision-candidate = mkCommand {
     name = "decision-candidate";
     prefix = ''
-      export PYTHONPATH=${../_source/decisions}
+      export PYTHONPATH=${../_source/decisions}:${../_source/distribution}
       MAESTRO_DISTRIBUTION_CACHE_SOURCE=${../../graph/_source/distribution-cache.py}
       export MAESTRO_DISTRIBUTION_CACHE_SOURCE
       MAESTRO_DECISION_CANDIDATE_SOURCE=${../_source/decision-candidate.py}
