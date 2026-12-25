@@ -23,9 +23,10 @@
     releaseHealthFixtures = import ./_lib/release-health-fixtures.nix {inherit mkSourceCheck pkgs;};
   in {
     checks = {
-      security-fixtures = mkSourceCheck {
-        name = "security-fixtures";
-        command = ''
+      security-fixtures = let
+        # Each group runs in its own shell. Keep the original commands, including
+        # both readback configurations and the full native preparation matrix.
+        preparation = pkgs.writeText "security-preparation" ''
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-public-probe.py
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-publication.py
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-risk.py
@@ -42,6 +43,8 @@
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-health.py LargeReports
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-refresh-workflow.py
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-prepare.py
+        '';
+        contracts = pkgs.writeText "security-contracts" ''
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/security-inventory.py
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/security-components.py
           test -e ${inputs.self.checks.${system}.xo-file-restore-fixtures}
@@ -57,6 +60,8 @@
           MAESTRO_TEST_PUBLISH_COMMAND=${lib.getExe packages.maestro-ci-publish} \
             MAESTRO_TEST_INSPECT_COMMAND=${lib.getExe packages.maestro-ci-publication-inspect} \
             PYTHONDONTWRITEBYTECODE=1 python3 modules/ci/authority/_tests/test_publish_readback.py
+        '';
+        preflight = pkgs.writeText "security-preflight" ''
           MAESTRO_TEST_PUBLISH_COMMAND=${lib.getExe packages.maestro-ci-publish} \
             MAESTRO_TEST_INSPECT_COMMAND=${lib.getExe packages.maestro-ci-publication-inspect} \
             PYTHONDONTWRITEBYTECODE=1 python3 modules/ci/authority/_tests/test_readonly_preflight.py
@@ -83,8 +88,16 @@
           PYTHONDONTWRITEBYTECODE=1 python3 modules/ci/checks/_tests/audit-diagnostics.py
           PYTHONDONTWRITEBYTECODE=1 python3 modules/ci/graph/_tests/qualification-diagnostics.py
         '';
-        nativeBuildInputs = fixtureInputs ++ [pkgs.openssh pkgs.python3 pkgs.gitleaks pkgs.yq-go];
-      };
+      in
+        mkSourceCheck {
+          name = "security-fixtures";
+          command = ''
+            bash ./modules/ci/security/_tests/group-contract.sh
+            bash ./modules/ci/security/_tests/run-groups.sh \
+              ${preparation} ${contracts} ${preflight}
+          '';
+          nativeBuildInputs = fixtureInputs ++ [pkgs.openssh pkgs.python3 pkgs.gitleaks pkgs.yq-go];
+        };
 
       runtime-security = (import ./_tests/runtime-security.nix {inherit pkgs inputs appliance;}).overrideTestDerivation (_: {allowSubstitutes = true;});
       secretspec-contract =
