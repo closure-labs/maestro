@@ -212,6 +212,60 @@ class Assembly(unittest.TestCase):
                         self.assertNotEqual(rejected.returncode, 0)
                         self.assertIn('assertion.json: FAILED', rejected.stdout)
                         self.assertFalse((root / 'reached-inventory').exists())
+                    (supply / 'assertion.json').write_text('{}')
+                    self.check_refresh_generation(root, source, env)
+
+    def check_refresh_generation(self, root, source, env):
+        # Each worker waits for the other to start. Sequential execution
+        # cannot satisfy this handshake, even on a very fast runner.
+        destination = root / 'result-installer'
+        destination.unlink()
+        media = root / 'reused-media'
+        iso = media / 'result-installer/iso/maestro-installer.iso'
+        iso.parent.mkdir(parents=True)
+        iso.write_bytes(b'qualified ISO')
+        state = media / 'maestro-qualification-state.json'
+        for path, body in {
+            root / 'bin/maestro-ci-verify-inventory': '''
+[[ $1 == reused-media && $2 == "$GITHUB_SHA" && $GH_TOKEN == fixture ]]
+touch verify-start
+for i in {1..200}; do [[ -f generation-start ]] && break; sleep 0.01; done
+[[ -f generation-start ]]
+[[ ! -e result-installer ]]
+if [[ $CASE == changed ]]; then echo ' ' >> reused-media/maestro-qualification-state.json; fi
+touch verify-done
+if [[ $CASE == rejected ]]; then exit 74; fi
+''',
+            root / 'sbomnix/bin/sbomnix': '''
+[[ ! -v GH_TOKEN && ! -v GITHUB_TOKEN && $PWD != "$MAESTRO_SYSTEM_ROOT" ]]
+touch "$MAESTRO_SYSTEM_ROOT/generation-start"
+for i in {1..200}; do [[ -f $MAESTRO_SYSTEM_ROOT/verify-start ]] && break; sleep 0.01; done
+[[ -f $MAESTRO_SYSTEM_ROOT/verify-start ]]
+[[ ! -e $MAESTRO_SYSTEM_ROOT/result-installer ]]
+if [[ $CASE == failed ]]; then exit 71; fi
+touch sbom.spdx.json sbom.cdx.json
+''',
+        }.items():
+            path.write_text('#!' + shutil.which('bash') + '\nset -eu\n' + body)
+            path.chmod(0o700)
+        for case, status in (('rejected', 74), ('failed', 71), ('changed', 1), ('wrong-input', 1), ('valid', 72)):
+            with self.subTest(refresh=case):
+                for file in ('verify-start', 'generation-start', 'verify-done', 'maestro-system.spdx.json'):
+                    (root / file).unlink(missing_ok=True)
+                state.write_text(json.dumps(dict(artifact_source_commit=env['GITHUB_SHA'], media_input='d'*64)))
+                context = dict(env, QUALIFICATION_MODE='refresh-evidence', CASE=case, GITHUB_EVENT_NAME='pull_request',
+                               EXPECTED_MEDIA_INPUT=('e' if case == 'wrong-input' else 'd')*64,
+                               GH_TOKEN='fixture', GITHUB_TOKEN='fixture')
+                result = subprocess.run(['bash', str(source)], env=context, capture_output=True, text=True, timeout=10)
+                # 72 is the downstream enrichment sentinel in check_fresh_generation.
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertTrue((root / 'verify-done').exists())
+                self.assertEqual((root / 'maestro-system.spdx.json').exists(), case == 'valid')
+                self.assertEqual(destination.exists(), case == 'valid')
+                if case == 'valid':
+                    self.assertTrue((destination / 'iso/maestro-installer.iso').samefile(iso))
+                    self.assertIn('verification wait after sbomnix', result.stderr)
+                self.assertNotIn('fixture', result.stderr)
 
     def check_fresh_generation(self, root, source, env, diagnostics):
         tool = root / 'sbomnix/bin/sbomnix'

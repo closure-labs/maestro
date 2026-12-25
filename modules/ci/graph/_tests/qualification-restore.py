@@ -268,6 +268,7 @@ class NativeSubprocess(unittest.TestCase):
         executable = self.root/'nix-store'
         executable.write_text('#!'+sys.executable+'\nimport json,os,sys,time\n'
             'with open(os.environ["CACHE_TEST_LOG"],"a") as f:f.write(json.dumps(sys.argv[1:])+"\\n")\n'
+            'if "--dry-run" in sys.argv:print(os.environ.get("CACHE_TEST_PROBE",""),file=sys.stderr)\n'
             'if os.environ.get("CACHE_TEST_SLEEP"):time.sleep(60)\n'
             'sys.exit(int(os.environ.get("CACHE_TEST_EXIT","0")))\n')
         executable.chmod(0o700)
@@ -287,6 +288,16 @@ class NativeSubprocess(unittest.TestCase):
     def test_probe_failure_never_fetches(self):
         with patch.dict(os.environ,{'CACHE_TEST_EXIT':'1'}): self.assertFalse(restore.cache_roots({ROOT}))
         self.assertEqual(len(self.log.read_text().splitlines()),1)
+
+    def test_successful_dry_run_with_unavailable_paths_does_not_fetch_partial_closure(self):
+        other = '/nix/store/' + 'b'*32 + '-unavailable'
+        report = f"these paths will be fetched:\n  {ROOT}\ndon't know how to build these paths:\n  {other}"
+        with patch.dict(os.environ, {'CACHE_TEST_PROBE': report}):
+            self.assertFalse(restore.cache_roots({ROOT,other}))
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertEqual(len(calls),1)
+        self.assertIn('--dry-run',calls[0])
+        self.assertEqual(set(calls[0][-2:]),{ROOT,other})
 
     def test_real_subprocess_uses_only_packaged_flake_cache_extensions(self):
         cfg = self.root/'caches.json'

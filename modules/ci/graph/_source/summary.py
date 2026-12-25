@@ -167,7 +167,7 @@ def main():
                     out.write(f"| `{name}` | {activity['buildStarted']} | {len(activity['substitutionStarts'])} |\n")
                 out.write("\nMissing activity can reflect reuse, skipped work or missing diagnostics. Starts do not prove success.\n")
             if qualification:
-                out.write(f"\nNative plan selected **{qualification['mode']}**; media producer run "
+                out.write(f"\nNative plan selected **{qualification['mode']}**; installer transport run "
                           f"`{qualification.get('media_run_id')}`; inventory producer run "
                           f"`{qualification.get('evidence_run_id')}`. These are planned selections, "
                           "not claims of newly executed tests; verification outcomes are recorded above.\n")

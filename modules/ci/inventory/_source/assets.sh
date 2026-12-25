@@ -41,10 +41,12 @@ time_inventory() {
     >>"$diagnostics/generation.jsonl" || echo 'Inventory timing unavailable' >&2
   return "$status"
 }
-manifest=
+media_pid=
 sbom_work=
 cleanup() {
   local status=$?
+  # A failed generator must also reap the bounded verifier and its children.
+  if [[ -n "$media_pid" ]]; then wait "$media_pid" || :; fi
   if ((status == 0)); then stage_record success; else stage_record failure; fi
   [[ -z "$sbom_work" ]] || rm -rf -- "$sbom_work"
 }
@@ -66,13 +68,7 @@ manifest_xo_out=$(manifest_output packages.x86_64-linux.xen-orchestra-ce)
 xo_supply_out=$(manifest_output packages.x86_64-linux.xen-orchestra-supply-protector)
 # These are identities already restored by the transport verifier, never build requests.
 nix path-info "$sbomnix_out" "$xo_out" "$xo_supply_out"
-if [[ $QUALIFICATION_MODE == refresh-evidence ]]; then
-  maestro-ci-verify-inventory reused-media "$(jq -er .artifact_source_commit reused-media/maestro-qualification-state.json)"
-  [[ $(jq -er .media_input reused-media/maestro-qualification-state.json) == "${EXPECTED_MEDIA_INPUT:?}" ]]
-  # Keep regular original paths for the unchanged retained-boot verifier;
-  # both names share the same bytes without copying a multi-GiB ISO.
-  cp -al -- reused-media/result-installer result-installer
-else
+if [[ $QUALIFICATION_MODE != refresh-evidence ]]; then
   [[ $(sha256sum installer-transfer/manifest.json | cut -d' ' -f1) == "${INSTALLER_MANIFEST_SHA256:?}" ]]
   iso_out=$(jq -er '.targets | map(select(.attribute == "packages.x86_64-linux.installer-iso")) | map(.outputs.out) | unique | select(length == 1) | .[0]' installer-transfer/manifest.json)
   # The preceding build creates this link when both phases share a runner.
@@ -109,6 +105,24 @@ else
   install -m 0644 "$xo_supply_out/xen-orchestra.cdx.json" xen-orchestra-supply.cdx.json
 
   sbom_work=$(mktemp -d "${runner_temp}/maestro-sbom.XXXXXX")
+  if [[ $QUALIFICATION_MODE == refresh-evidence ]]; then
+    # sbomnix reads only the current pinned appliance in a private directory.
+    # Authenticate the downloaded media concurrently, without exposing it to
+    # assembly or staging generated documents until both operations succeed.
+    media_state=reused-media/maestro-qualification-state.json
+    [[ -f $media_state && ! -L $media_state ]]
+    media_digest=$(sha256sum -- "$media_state")
+    media_source=$(jq -er .artifact_source_commit "$media_state")
+    (
+      started=$(date +%s%3N)
+      status=0
+      maestro-ci-verify-inventory reused-media "$media_source" || status=$?
+      printf 'Retained media verification took %s ms (exit %s).\n' "$(( $(date +%s%3N) - started ))" "$status" >&2
+      exit "$status"
+    ) &
+    media_pid=$!
+    unset GH_TOKEN GITHUB_TOKEN
+  fi
   (
     cd "$sbom_work"
     profile=()
@@ -117,6 +131,19 @@ else
     fi
     time_inventory sbomnix "${profile[@]}" "$sbomnix_out/bin/sbomnix" "$flake_ref#packages.x86_64-linux.distribution-inventory"
   )
+  if [[ -n "$media_pid" ]]; then
+    join_started=$(date +%s%3N)
+    media_status=0
+    wait "$media_pid" || media_status=$?
+    media_pid=
+    ((media_status == 0)) || exit "$media_status"
+    printf 'Retained media verification wait after sbomnix took %s ms.\n' "$(( $(date +%s%3N) - join_started ))" >&2
+    [[ $(sha256sum -- "$media_state") == "$media_digest" ]]
+    [[ $(jq -er .media_input "$media_state") == "${EXPECTED_MEDIA_INPUT:?}" ]]
+    [[ ! -e result-installer && ! -L result-installer ]]
+    # Preserve the original paths for independent retained-boot verification.
+    cp -alT -- reused-media/result-installer result-installer
+  fi
   mv "$sbom_work/sbom.spdx.json" maestro-system.spdx.json
   mv "$sbom_work/sbom.cdx.json" maestro-system.cdx.json
   time_inventory enrichment maestro-ci-security-inventory maestro-system.cdx.json xen-orchestra-supply.cdx.json

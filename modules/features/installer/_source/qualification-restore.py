@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 import sys
 import subprocess
+import tempfile
 
 sys.path.insert(0, os.environ.get('MAESTRO_DECISION_CORE', str((Path(__file__).parent / '../../../ci/authority/_source/decisions'))))
 import common
@@ -58,11 +59,18 @@ def cache_roots(paths):
         command += ['--option', 'extra-substituters', ' '.join(cfg['substituters']),
                     '--option', 'extra-trusted-public-keys', ' '.join(cfg['keys'])]
     try:
-        # A miss should not first spend minutes downloading a partial closure.
-        probe = common.operations.run([*command, '--dry-run', *paths], timeout=15,
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if probe.returncode:
-            return False
+        # nix-store may exit zero even when only a subset can be substituted.
+        # A known miss needs the original producer transport anyway. This
+        # diagnostic can only decline an optional fetch, never approve roots.
+        with tempfile.TemporaryFile() as messages:
+            probe = common.operations.run([*command, '--dry-run', *paths], timeout=15,
+                                          stdout=subprocess.DEVNULL, stderr=messages)
+            if probe.returncode:
+                return False
+            messages.seek(0)
+            if any(line.strip() == b"don't know how to build these paths:" for line in messages):
+                print('Cache probe found unavailable paths. Loading authenticated producer transport.', file=sys.stderr)
+                return False
         fetched = common.operations.run([*command, *paths], timeout=120, stdout=subprocess.DEVNULL)
         return fetched.returncode == 0 and all(Path(p).exists() for p in paths)
     except (OSError, subprocess.SubprocessError):

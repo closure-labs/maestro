@@ -248,10 +248,16 @@ if [[ "$1" == api && "$2" == */branches/main ]]; then
   exit 0
 fi
 if [[ "$1" == api && "$2" == */compare/* ]]; then
+  if [[ "$2" == */compare/cccccccccccccccccccccccccccccccccccccccc...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ]]; then
+    printf '%s\n' '{"merge_base_commit":{"sha":"cccccccccccccccccccccccccccccccccccccccc"}}'
+    exit 0
+  fi
   printf '%s\n' '{"merge_base_commit":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
   exit 0
 fi
 if [[ "$1 $2" == 'attestation verify' ]]; then
+  [[ ${FAKE_ORIGIN_TIMEOUT:-false} != true || $3 != */origin/* ]] || exit 124
+  [[ ${FAKE_INVALID_ORIGIN:-false} != true || $3 != */origin/* ]]
   [[ ${FAKE_INVALID_SIGNATURE:-false} != true ]]
   exit 0
 fi
@@ -326,6 +332,7 @@ resolve_mode() {
       GITHUB_OUTPUT="$output" \
       GITHUB_REPOSITORY=example/maestro \
       GITHUB_RUN_ID=99 \
+      GITHUB_REF="${FAKE_QUALIFICATION_REF:-refs/heads/staging}" \
       GITHUB_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
       "$MAESTRO_CI_RESOLVE_QUALIFICATION" >/dev/null || exit $?
   ) || return $?
@@ -337,6 +344,49 @@ reset_qualification_artifacts
 # It must select a normal build without requiring that child's deadline.
 [[ $(unset CI_OPERATION_DEADLINE; MAESTRO_RESOLVE_BOUNDED=true ALLOW_REUSE=false resolve_mode "$baseline_graph") == qualify-media ]]
 [[ $(resolve_mode "$baseline_graph") == reuse ]]
+# Run 77 refreshed the inventory around media booted by 76. Only 77 still
+# holds an installer. Keep the executed origin even across another refresh.
+origin_sha=cccccccccccccccccccccccccccccccccccccccc
+origin_dir="$qualification_artifacts/76/maestro-qualification-state"
+mkdir -p "$origin_dir"
+origin_state="$origin_dir/maestro-qualification-state.json"
+state="$qualification_artifacts/77/maestro-qualification-state/maestro-qualification-state.json"
+jq --arg sha "$origin_sha" '.id = 76 | .head_sha = $sha' "$qualification_artifacts/77/metadata.json" \
+  >"$qualification_artifacts/76/metadata.json"
+jq --arg sha "$origin_sha" '
+  .source_commit = $sha | .media_source_commit = $sha | .artifact_source_commit = $sha |
+  .media_run_id = 76 | .artifact_run_id = 76 | .evidence_run_id = 76
+' "$state" >"$origin_state"
+jq --arg sha "$origin_sha" '.mode = "refresh-evidence" | .media_run_id = 76 | .media_source_commit = $sha' \
+  "$state" >"$state.tmp"
+mv "$state.tmp" "$state"
+cp "$state" "$qualification_artifacts/77/maestro-evidence/maestro-qualification-state.json"
+for assembly in 77 99; do
+  if [[ $assembly == 77 ]]; then
+    [[ $(resolve_mode "$baseline_graph") == reuse ]]
+  else
+    [[ $(resolve_mode '{"media":{"installer":"/nix/store/media-a"},"evidence":{"system":"/nix/store/system-b"}}') == refresh-evidence ]]
+  fi
+  grep -qx media_run_id=77 "$qualification_work/output"
+  jq -e --arg sha "$origin_sha" --argjson assembly "$assembly" '
+    .media_run_id == 76 and .media_source_commit == $sha and .artifact_run_id == $assembly
+  ' "$qualification_work/maestro-qualification-state.json" >/dev/null
+done
+# Release staging requires the original producer's ISO. Main must build
+# fresh media if it is gone, even when ordinary CI has a verified copy.
+[[ $(FAKE_QUALIFICATION_REF=refs/heads/main resolve_mode "$baseline_graph") == qualify-media-reuse-evidence ]]
+mkdir -p "$qualification_artifacts/76/maestro-installer"
+[[ $(FAKE_QUALIFICATION_REF=refs/heads/main resolve_mode "$baseline_graph") == reuse ]]
+touch "$qualification_artifacts/76/maestro-installer/.expired"
+[[ $(FAKE_QUALIFICATION_REF=refs/heads/main resolve_mode "$baseline_graph") == qualify-media-reuse-evidence ]]
+[[ $(FAKE_ORIGIN_TIMEOUT=true resolve_mode "$baseline_graph") == qualify-media ]]
+if FAKE_INVALID_ORIGIN=true resolve_mode "$baseline_graph"; then
+  echo 'Invalid boot origin attestation accepted.' >&2
+  exit 1
+fi
+jq '.mode = "refresh-evidence"' "$origin_state" >"$origin_state.tmp"
+mv "$origin_state.tmp" "$origin_state"
+[[ $(resolve_mode "$baseline_graph") == qualify-media-reuse-evidence ]]
 reset_qualification_artifacts
 [[ $(resolve_mode '{"media":{"installer":"/nix/store/media-a"},"evidence":{"system":"/nix/store/system-b"}}') == refresh-evidence ]]
 reset_qualification_artifacts
