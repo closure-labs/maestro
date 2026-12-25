@@ -11,6 +11,9 @@ correspond to published GitHub tags.
 
 ### Added
 
+- Check whether Determinate Nix workarounds can be removed with the hosted
+  [upstream review task](docs/upstream-retirement.md).
+
 - Show booted, running, and selected system closures, the running XO package,
   and appliance service states in `maestroctl status` and the console.
 

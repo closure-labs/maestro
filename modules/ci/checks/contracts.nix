@@ -89,6 +89,7 @@
           python3 modules/ci/checks/_tests/audit-reuse.py
           python3 modules/ci/checks/_tests/runner-disk.py
           python3 modules/ci/checks/_tests/flake-validation.py
+          python3 -B .github/upstream/test_prepare.py
           python3 modules/features/development/_tests/test_task_sets.py \
             ${pkgs.writeText "maestro-task-sets.json" (builtins.toJSON taskSets)} ${lib.getExe testLauncher}
           python3 modules/release/publication/_tests/release-graph.py
@@ -104,6 +105,9 @@
             esac
             case "$action" in
               '$/'* | './controller/.github/actions/setup-nix' | actions/checkout@* | actions/upload-artifact@* | actions/download-artifact@* | actions/attest@* | actions/create-github-app-token@* | DeterminateSystems/determinate-nix-action@* | step-security/harden-runner@* | github/codeql-action/*@*) ;;
+              closure-labs/.github/.github/workflows/upstream-worker.yml@*)
+                [[ ''${action##*@} =~ ^[0-9a-f]{40}$ ]] || exit 1
+                ;;
               *)
                 printf 'Action is not an approved GitHub-platform boundary: %s\n' "$action" >&2
                 exit 1
@@ -117,7 +121,7 @@
           )
           # The scanner may use only the reviewed protected checkout setup.
           for workflow in .github/workflows/*.yml; do
-            owners=$(yq -r '.jobs | to_entries | .[] | select(.value.steps[].uses == "./controller/.github/actions/setup-nix") | .key' "$workflow")
+            owners=$(yq -r '.jobs | to_entries | .[] | select(.value.steps[]?.uses == "./controller/.github/actions/setup-nix") | .key' "$workflow")
             if [[ -n "$owners" && ( "$workflow" != .github/workflows/codeql.yml || "$owners" != analyze ) ]]; then
               printf 'Local controller setup is outside its protected scanner: %s\n' "$workflow" >&2
               exit 1
@@ -157,7 +161,7 @@
         } ''
           cd ${inputs.self}
           for task in \
-            ci:route ci:classify ci:retained-evidence ci:preflight ci:repository-audit ci:qualification:resolve \
+            ci:route ci:classify ci:retained-evidence ci:upstream ci:preflight ci:repository-audit ci:qualification:resolve \
             ci:qualification:assemble ci:qualification:boot-media ci:qualification:sign-check \
             ci:security:scan ci:security:inventory-preflight ci:security:latest ci:security:policy-drift ci:packer:validate \
             ci:publish ci:cache-validation ci:verdict automation:queue \

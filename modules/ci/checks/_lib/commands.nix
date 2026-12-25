@@ -16,6 +16,14 @@
 }: let
   inherit (common) mkCommand commonInputs spdxSchema boundedGh publicCacheWorker validatePlan classifyPaths;
 in {
+  upstream = pkgs.writeShellApplication {
+    name = "maestro-ci-upstream";
+    runtimeInputs = [ciNix pkgs.python3 boundedGh pkgs.glibc.bin (import ./exception-probe.nix {inherit pkgs;})];
+    text = ''
+      cd "''${MAESTRO_SYSTEM_ROOT:-$PWD}"
+      exec python3 ${../../../../.github/upstream/prepare.py} "''${WATCH_ID:?missing monitor}"
+    '';
+  };
   preflight = pkgs.writeShellApplication {
     name = "maestro-ci-preflight";
     runtimeInputs = [ciNix];
