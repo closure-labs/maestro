@@ -42,7 +42,8 @@
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-scheduled-official.py
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-health.py LargeReports
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-refresh-workflow.py
-          PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-prepare.py
+          MAESTRO_TEST_NATIVE_CHECK=${lib.getExe packages.maestro-ci-security-native-check} \
+            PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-prepare.py
         '';
         contracts = pkgs.writeText "security-contracts" ''
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/security-inventory.py

@@ -89,6 +89,12 @@ an eight-second limit and no inherited tokens. A miss, failure or timeout
 leaves the pinned Tack fetch in charge. The foreground task determines the
 exit status.
 
+In the CI evidence job, setup requests the two locked nixpkgs sources for
+Maestro and devenv together from the default Nix cache. This step has a
+25-second budget. Both tasks still load the flake normally and validate
+their own inputs. The native evidence checker needs only Python at runtime.
+The later graph binding still waits for the boot, plan and audit downloads.
+
 ## Package 2: bounded operations and queues
 
 The weekly clean-store consumer uses the repository's Cachix cache and

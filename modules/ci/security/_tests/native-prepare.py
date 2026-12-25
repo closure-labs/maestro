@@ -138,6 +138,20 @@ else:raise AssertionError('Unexpected write/registry command')
             (self.bundle/'original-ci-result.json').write_text(json.dumps(self.original))
             (self.bundle/'original-boot.log').write_bytes(self.original_log)
 
+    def test_native_check_uses_only_its_own_runtime(self):
+        self.write_bundle()
+        verifier = os.environ.get('MAESTRO_TEST_NATIVE_CHECK')
+        command = [verifier] if verifier else [sys.executable, SOURCE.with_name('security-native-check.py')]
+        env = dict(self.binding['producer'], PATH='', PYTHONDONTWRITEBYTECODE='1',
+                   MAESTRO_SYSTEM_ROOT=str(ROOT), SECURITY_OUTPUT=str(self.bundle), GITHUB_REF='refs/heads/main')
+        valid = subprocess.run(command, env=env, capture_output=True, text=True, timeout=15)
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        self.assertEqual(json.loads(valid.stdout)['status'], 'healthy-native-qualification')
+        env['GITHUB_RUN_ATTEMPT'] = '2'
+        invalid = subprocess.run(command, env=env, capture_output=True, text=True, timeout=15)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn('Candidate report differs from current protected producer', invalid.stderr)
+
     def invoke(self, write=True, memory_limit=512*1024**2, policy_revision=None):
         if write:self.write_bundle()
         state=self.root/'state.json';state.write_text(json.dumps(self.state))
