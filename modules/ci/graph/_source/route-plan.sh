@@ -32,6 +32,22 @@ if [[ -n ${GITHUB_OUTPUT:-} && -z ${MAESTRO_CI_ROUTE_OUTPUT:-} &&
   exit 0
 fi
 
+# Hosted routing can wait for the already-required graph comparison. The
+# marker carries no authority or producer identity. A recursive invocation
+# from graph planning always has its own MAESTRO_CI_ROUTE_OUTPUT.
+base=${MERGE_BASE_SHA:-${PR_BASE_SHA:-${PUSH_BASE_SHA:-}}}
+if [[ ${GITHUB_ACTIONS:-} == true && -n ${GITHUB_OUTPUT:-} && -z ${MAESTRO_CI_ROUTE_OUTPUT:-} &&
+      ${GITHUB_EVENT_NAME:-} =~ ^(pull_request|merge_group|push)$ &&
+      ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ && $base =~ ^[0-9a-f]{40}$ &&
+      ${FORCE_BUILD:-false} != true && ${FORCE_ARTIFACT:-false} != true &&
+      ${ALLOW_REUSE:-true} == true && -n ${GITHUB_REPOSITORY:-} &&
+      ( $GITHUB_EVENT_NAME != pull_request || ${PR_HEAD_REPOSITORY:-} == "$GITHUB_REPOSITORY" ) ]]; then
+  pending=$(jq -cn --arg revision "$GITHUB_SHA" --arg baseRevision "$base" \
+    '{resolveAfterGraph:true,$revision,$baseRevision}')
+  printf 'plan=%s\n' "$pending" >>"$GITHUB_OUTPUT"
+  exit 0
+fi
+
 # Paths alone never authorize dropping qualification.
 path_hint=$(GITHUB_OUTPUT='' maestro-ci-classify) || path_hint=unknown
 printf 'Changed-path hint: %s; qualification uses evaluated identities.\n' "$path_hint" >&2

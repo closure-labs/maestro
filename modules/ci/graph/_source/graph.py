@@ -308,6 +308,7 @@ def main():
     parser.add_argument('--validate-only', action='store_true')
     parser.add_argument('--allow-repository-only', action='store_true')
     parser.add_argument('--probe-repository-only', action='store_true')
+    parser.add_argument('--probe-discovery', action='store_true')
     parser.add_argument('--verify-repository-only', type=Path)
     parser.add_argument('--route-regenerated', action='store_true')
     parser.add_argument('--routing-fallback-reason', action='append', default=[])
@@ -334,7 +335,15 @@ def main():
         base = json.loads(args.base.read_text()) if args.base and args.base.is_file() else None
         inputs = args.changed_inputs.read_text().splitlines() if args.changed_inputs else None
         value = plan(candidate, base, args.revision, args.base_revision, inputs, args.force, args.fork)
+        if args.probe_discovery:
+            # A route can add fallback reasons. It cannot clear a comparison
+            # failure on an active graph outside explicit validation-only CI.
+            print('fresh' if value['gatingEnabled'] and value['fallbackReasons']
+                  and not args.validate_only else 'discover')
+            return
         route = json.loads(args.route_plan.read_text()) if args.route_plan else None
+        if isinstance(route, dict) and 'resolveAfterGraph' in route:
+            parser.exit(1, 'Native qualification has not been resolved.\n')
         repository_only = None
         deferred = (isinstance(route, dict) and route.get('deferQualification') is True
                     and route == deferred_route(args.revision, args.base_revision))

@@ -137,6 +137,15 @@ else:
             executable('maestro-ci-route', '#!' + sys.executable + '\n' + '''
 import json,os
 from pathlib import Path
+if os.environ.get('FIXTURE_DISCOVER') == 'true':
+    assert os.environ['FORCE_BUILD'] == 'false' and os.environ.get('ALLOW_REUSE', 'true') == 'true'
+    if os.environ['GITHUB_EVENT_NAME'] == 'pull_request':
+        assert os.environ['PR_HEAD_REPOSITORY'] == os.environ['GITHUB_REPOSITORY']
+        assert os.environ['PR_HEAD_SHA'] == json.loads(Path('event.json').read_text())['pull_request']['head']['sha']
+    value=json.loads(os.environ['FIXTURE_FULL_PLAN'])
+    value['qualification'].update(mode='reuse')
+    Path(os.environ['MAESTRO_CI_ROUTE_OUTPUT']).write_text(json.dumps(value))
+    raise SystemExit(0)
 assert os.environ['FORCE_BUILD'] == 'true'
 assert os.environ['FORCE_ARTIFACT'] == 'true'
 assert os.environ['ALLOW_REUSE'] == 'false'
@@ -162,7 +171,8 @@ Path('maestro-qualification-state.json').write_text(json.dumps(
                        GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY='', RUNNER_TEMP=str(root),
                        MAESTRO_SYSTEM_ROOT=str(root), MAESTRO_GRAPH_OUTPUT='ci-graph',
                        MERGE_BASE_SHA=base_revision if event_name == 'merge_group' else '',
-                       PR_BASE_SHA=base_revision if event_name == 'pull_request' else '', PUSH_BASE_SHA='',
+                       PR_BASE_SHA=base_revision if event_name == 'pull_request' else '',
+                       PUSH_BASE_SHA=base_revision if event_name == 'push' else '',
                        FORCE_BUILD=str(force).lower(), FORCE_ARTIFACT=str(force).lower(),
                        GRAPH_FORK=str(fork).lower(), VALIDATE_ONLY=str(validate_only).lower(),
                        CI_PLAN=json.dumps(initial), FIXTURE_FULL_PLAN=json.dumps(initial))
@@ -173,6 +183,9 @@ Path('maestro-qualification-state.json').write_text(json.dumps(
                 self.assertEqual(rejected.returncode, 1, rejected.stderr)
                 self.assertFalse(rejected.stdout)
             elif probe:
+                if probe.startswith('graph-'):
+                    env.update(GITHUB_ACTIONS='true', PR_HEAD_REPOSITORY=repository,
+                               FIXTURE_DISCOVER=str(probe == 'graph-discover').lower())
                 pending = root / 'route-output'
                 routed = subprocess.run(['bash', str((SOURCE / 'route-plan.sh').resolve())], cwd=root,
                                         env=dict(env, GITHUB_OUTPUT=str(pending), MAESTRO_CI_ROUTE_OUTPUT=''),
@@ -180,8 +193,13 @@ Path('maestro-qualification-state.json').write_text(json.dumps(
                 self.assertEqual(routed.returncode, 0, routed.stderr)
                 key, marker = pending.read_text().strip().split('=', 1)
                 self.assertEqual(key, 'plan')
-                self.assertEqual(json.loads(marker), graph.deferred_route(revision, base_revision))
-                if probe == 'tamper':
+                if probe.startswith('graph-'):
+                    self.assertEqual(json.loads(marker), dict(resolveAfterGraph=True, revision=revision,
+                                                              baseRevision=base_revision))
+                    env.pop('PR_HEAD_REPOSITORY')
+                else:
+                    self.assertEqual(json.loads(marker), graph.deferred_route(revision, base_revision))
+                if probe in ('tamper', 'graph-tamper'):
                     marker = json.dumps(dict(json.loads(marker), baseRevision=revision))
                 env['CI_PLAN'] = marker
             result = subprocess.run(['bash', str((SOURCE / 'plan.sh').resolve())], cwd=root, env=env,
@@ -216,6 +234,34 @@ Path('maestro-qualification-state.json').write_text(json.dumps(
                     self.assertNotEqual(verify().returncode, 0)
             outputs = dict(line.split('=', 1) for line in output.read_text().splitlines())
             return result, plan, final, state, outputs, revision, base_revision
+
+    def test_graph_first_avoids_only_impossible_lookups(self):
+        for event in ('push', 'pull_request', 'merge_group'):
+            for fresh in (False, True):
+                with self.subTest(event=event, fresh=fresh):
+                    mode = 'fresh' if fresh else 'discover'
+                    result, plan, final, state, outputs, revision, _ = self.execute(
+                        event_name=event, changed_paths=['modules/change.nix'], unknown_base=fresh,
+                        probe='graph-' + mode)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('Graph-first qualification: ' + mode, result.stderr)
+                    self.assertEqual(plan['completeQualificationRequired'], fresh)
+                    self.assertFalse(plan['routeRegenerated'])
+                    self.assertTrue(plan['completeValidationRequired'])
+                    self.assertFalse(plan['evidenceReuseAuthorized'])
+                    self.assertEqual(final['qualification']['mode'], 'qualify-media' if fresh else 'reuse')
+                    self.assertEqual(state['source_commit'], revision if fresh else 'a' * 40)
+                    self.assertEqual(json.loads(outputs['route_plan']), final)
+                    self.assertEqual(plan['decisions']['routePlanSha256'], graph.digest(final))
+
+    def test_graph_first_rechecks_marker_and_event_before_discovery(self):
+        for case in (dict(probe='graph-tamper'), dict(probe='graph-discover', fork=True),
+                     dict(probe='graph-fresh', unknown_base=True, interrupted=True)):
+            with self.subTest(case=case):
+                result, _, _, _, outputs, *_ = self.execute(
+                    event_name='pull_request', changed_paths=['modules/change.nix'], **case)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(outputs)
 
     def test_exact_native_reuse_never_claims_its_authority_from_derivation_equality(self):
         result, plan, final, state, outputs, revision, base = self.execute()

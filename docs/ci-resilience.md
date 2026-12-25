@@ -61,6 +61,14 @@ the queue to rebuild and boot unchanged media. Event eligibility now lives in
 the packaged router; workflow YAML supplies event metadata rather than deciding
 whether qualification can be reused.
 
+For eligible hosted PRs, queue entries and pushes, the first routing step may
+leave a revision-bound request for the graph step. If the active comparison
+already requires full qualification (for example, a changed target set),
+the native resolver generates a fresh plan and state without searching old
+runs. Otherwise it performs normal discovery. The final graph still checks
+the resulting route. This request cannot skip validation, authorize reuse or
+replace the separate repository-only proof.
+
 Discovery authenticates each candidate's run and signed state before comparing
 the media and evidence inputs. If neither matches, it skips the upstream
 producer lookups for that state. Even a single match requires the complete

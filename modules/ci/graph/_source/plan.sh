@@ -83,6 +83,32 @@ elif [[ $(jq -r '.schemaVersion // 0' "$output/candidate.json") == 1 ]]; then
     else . end) | with_entries(.value |= {outputs,inputDrvs:(if .version == 4 then .inputs.drvs else .inputDrvs end)})' >"$output/derivations.json"
   args+=(--derivations "$output/derivations.json")
 fi
+if jq -e 'type == "object" and has("resolveAfterGraph")' "$output/route.json" >/dev/null; then
+  [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_EVENT_NAME:-} =~ ^(pull_request|merge_group|push)$ &&
+     ${GRAPH_FORK:-false} != true && ${FORCE_BUILD:-false} != true && ${FORCE_ARTIFACT:-false} != true ]]
+  jq -e --arg revision "$candidate" --arg baseRevision "$base" \
+    '. == {resolveAfterGraph:true,$revision,$baseRevision}' "$output/route.json" >/dev/null
+  # The second step has the same event file and immutable base. Restore the
+  # path hint and independently check the PR source before permitting lookup.
+  if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+    PR_HEAD_SHA=$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg base "$base" '
+      select(.repository.full_name == $repo and .pull_request.base.sha == $base and
+             .pull_request.head.repo.full_name == $repo) | .pull_request.head.sha
+      | select(test("^[0-9a-f]{40}$"))' "$GITHUB_EVENT_PATH")
+    export PR_HEAD_SHA PR_HEAD_REPOSITORY="$GITHUB_REPOSITORY"
+  fi
+  export EVENT_NAME="$GITHUB_EVENT_NAME" MERGE_HEAD_SHA="$candidate" PUSH_HEAD_SHA="$candidate"
+  discovery=$(maestro-ci-graph "$output/candidate.json" --revision "$candidate" "${args[@]}" --probe-discovery)
+  printf 'Graph-first qualification: %s\n' "$discovery" >&2
+  (
+    case "$discovery" in
+      fresh) export FORCE_BUILD=true FORCE_ARTIFACT=true ALLOW_REUSE=false ;;
+      discover) ;;
+      *) exit 1 ;;
+    esac
+    GITHUB_OUTPUT="$work/native-outputs" MAESTRO_CI_ROUTE_OUTPUT="$output/route.json" maestro-ci-route
+  )
+fi
 write_graph_plan() {
   maestro-ci-graph "$output/candidate.json" --revision "$candidate" "${args[@]}" >"$work/next-plan.json"
   mv "$work/next-plan.json" "$output/plan.json"
