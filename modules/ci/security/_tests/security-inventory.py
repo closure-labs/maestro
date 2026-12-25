@@ -77,6 +77,36 @@ for producer_output in [{"path": Path(patch_path).name}, {"method": "flat", "has
     query.assert_called_once_with(["nix", "derivation", "show", producer_path])
     build.assert_called_once_with(["nix", "build", "--no-link", producer_path + "^out"], check=True)
 
+# A fetched patch with an exact producer in the already decoded inventory
+# needs neither a package-tree search nor another derivation query. Inputs of
+# unrelated derivations must not be inspected or realized.
+unrelated = deepcopy(modern)
+unrelated["inputs"]["drvs"] = {"e" * 32 + "-unrelated.drv": {"outputs": ["out"]}}
+realized = [False]
+with mock_patch.object(inventory.os, "walk") as walk, \
+        mock_patch.object(inventory.subprocess, "check_output") as query, \
+        mock_patch.object(inventory.Path, "is_file", autospec=True, side_effect=lambda path: realized[0]), \
+        mock_patch.object(inventory.subprocess, "run", side_effect=lambda *args, **kwargs: realized.__setitem__(0, True)) as build:
+    inventory.realize_patch_inputs({drv_path: consumer, producer_path: producer, "unrelated": unrelated}, ["source-tree"])
+walk.assert_not_called()
+query.assert_not_called()
+build.assert_called_once_with(["nix", "build", "--no-link", producer_path + "^out"], check=True)
+
+# Plain files with no declared producer must still reproduce the exact Nix
+# store identity. A basename match alone cannot authorize a different file.
+literal = deepcopy(consumer)
+literal["inputs"] = {"drvs": {}, "srcs": [Path(patch_path).name]}
+with tempfile.TemporaryDirectory() as temporary:
+    candidate = Path(temporary) / "CVE-fixture.patch"
+    candidate.write_text("patch fixture")
+    with mock_patch.object(inventory.subprocess, "check_output", return_value=patch_path) as add, \
+            mock_patch.object(inventory.subprocess, "run") as build:
+        inventory.realize_patch_inputs({drv_path: literal}, [temporary])
+        add.assert_called_once_with(["nix", "store", "add-file", "--name", candidate.name, str(candidate)], text=True)
+        add.return_value = out_path
+        reject(lambda: inventory.realize_patch_inputs({drv_path: literal}, [temporary]))
+    build.assert_not_called()
+
 # Fetched source trees contain patches beneath their output root. Query and
 # realize only that declared producer, preserving both individual file paths.
 patch_root = "/nix/store/" + "d" * 32 + "-source"

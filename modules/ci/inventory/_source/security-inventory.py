@@ -212,40 +212,53 @@ def patch_store_root(path):
 def realize_patch_inputs(derivations, source_roots):
     # Substituting a runtime closure does not fetch its build-time patches.
     # Resolve only missing patch outputs, never entire package build inputs.
-    missing = {str(p) for drv in derivations.values() for p in patches(drv) if not Path(p).is_file()}
+    consumers = {}
+    for drv in derivations.values():
+        for patch in patches(drv):
+            consumers.setdefault(patch, []).append(drv)
+    missing = {p for p in consumers if not Path(p).is_file()}
     if not missing:
         return
     roots = {patch: patch_store_root(patch) for patch in missing}
-    # Literal Nixpkgs patches are inputSrcs, not derivation outputs. Recreate
-    # their exact store paths from the locked source and verify Nix's identity.
-    names = {Path(p).name[33:] for p in missing if p == roots[p]}
-    candidates = {name: [] for name in names}
-    for root in source_roots:
-        for directory, _, files in os.walk(root):
-            for name in names.intersection(files):
-                candidates[name].append(Path(directory) / name)
-    for patch in sorted(missing):
-        if patch != roots[patch]:
-            continue
-        name = Path(patch).name[33:]
-        for candidate in sorted(candidates[name]):
-            if candidate.is_file():
-                added = subprocess.check_output(["nix", "store", "add-file", "--name", name, str(candidate)], text=True).strip()
-                if added == patch:
-                    missing.remove(patch)
-                    break
-    if not missing:
-        return
-    inputs = sorted({p for drv in derivations.values() for p in input_derivations(drv)})
+
+    # Resolve fetched patches from the direct inputs of their consumers.
+    # An input already decoded in this invocation has the same immutable drv path.
+    inputs = {p for patch in missing for drv in consumers[patch] for p in input_derivations(drv)}
     producers = {}
-    missing_roots = {roots[patch] for patch in missing}
-    for start in range(0, len(inputs), 64):
-        records = read_derivations(inputs[start:start + 64])
+    missing_roots = set(roots.values())
+
+    def inspect(records):
         for path, record in records.items():
             for output, info in record["outputs"].items():
                 produced = output_path(record, output, info)
                 if produced in missing_roots:
                     producers[produced] = path + "^" + output
+
+    inspect({p: derivations[p] for p in sorted(inputs & derivations.keys())})
+    pending = sorted(inputs - derivations.keys())
+    for start in range(0, len(pending), 64):
+        inspect(read_derivations(pending[start:start + 64]))
+
+    # Literal files can lack a producer. Walk the locked package trees only
+    # for unresolved literal paths and require Nix to reproduce the exact path.
+    literals = {p for p in missing if p == roots[p] and p not in producers}
+    if literals:
+        candidates = {Path(p).name[33:]: [] for p in literals}
+        for root in source_roots:
+            for directory, _, files in os.walk(root):
+                for name in candidates.keys() & set(files):
+                    candidates[name].append(Path(directory) / name)
+        for patch in sorted(literals):
+            name = Path(patch).name[33:]
+            for candidate in sorted(candidates[name]):
+                if candidate.is_file():
+                    added = subprocess.check_output(["nix", "store", "add-file", "--name", name, str(candidate)], text=True).strip()
+                    if added == patch:
+                        missing.remove(patch)
+                        break
+        if not missing:
+            return
+        missing_roots = {roots[patch] for patch in missing}
     if missing_roots - producers.keys():
         raise ValueError("missing immutable patch producer metadata")
     subprocess.run(["nix", "build", "--no-link", *sorted(set(producers.values()))], check=True)
