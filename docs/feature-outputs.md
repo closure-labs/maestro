@@ -10,7 +10,6 @@
 | `ci/graph` | `checks.x86_64-linux.ci-plan-contract` | validation |
 | `ci/graph` | `checks.x86_64-linux.flake-plan-runner` | validation |
 | `ci/graph` | `checks.x86_64-linux.qualification-input-fixtures` | validation |
-| `ci/inventory` | `checks.x86_64-linux.sbomnix-runtime` | evidence |
 | `ci/inventory` | `packages.x86_64-linux.sbomnix` | evidence, publish |
 | `ci/security` | `checks.x86_64-linux.runtime-security` | validation |
 | `ci/security` | `checks.x86_64-linux.security-fixtures` | validation |

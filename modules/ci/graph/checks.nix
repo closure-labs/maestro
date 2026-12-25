@@ -89,13 +89,16 @@
               (.media.targets | length == 1) and
               (.evidence.schemaVersion == 2) and
               (.evidence.name == "maestro-evidence-qualification") and
-              (.evidence.targets | length == 5) and
+              (.evidence.targets | map(.name) == ["toplevel", "sbomnix", "xen-orchestra-ce", "xen-orchestra-supply-protector"]) and
               (.publish.schemaVersion == 2) and
               (.publish.name == "maestro-publish") and
               (.publish.targets | length == 9)
             ' plans.json >/dev/null
             test -e ${inputs.self.checks.${system}.check-flake-file}
             test -e ${inputs.self.checks.${system}.ci-graph-fixtures}
+            # The scanner tests produce a marker. Require it in the audit
+            # alongside the other fixtures, keeping it out of the appliance.
+            test -e ${inputs.self.checks.${system}.sbomnix-runtime}
             touch "$out"
           '';
 

@@ -85,6 +85,9 @@ else
 fi
 printf '{}\n' >"$diagnostics/reuse.json"
 stage_begin inventory
+# Both routes use the same immutable XO supply output. Validate it before
+# use. The independently staged evidence bytes are checked below.
+(cd "$xo_supply_out" && sha256sum --check --strict SHA256SUMS)
 if [[ "$QUALIFICATION_MODE" == qualify-media-reuse-evidence ]]; then
   : "${EXPECTED_EVIDENCE_INPUT:?EXPECTED_EVIDENCE_INPUT must identify reused evidence}"
   : "${EXPECTED_EVIDENCE_RUN_ID:?EXPECTED_EVIDENCE_RUN_ID must identify reused evidence}"
@@ -101,7 +104,6 @@ if [[ "$QUALIFICATION_MODE" == qualify-media-reuse-evidence ]]; then
   jq '.inventoryReuseVerified = true' "$diagnostics/reuse.json" >"$diagnostics/reuse.tmp"
   mv "$diagnostics/reuse.tmp" "$diagnostics/reuse.json"
 else
-  (cd "$xo_supply_out" && sha256sum --check --strict SHA256SUMS)
   install -m 0644 "$xo_supply_out/assertion.json" xen-orchestra-supply.assertion.json
   install -m 0644 "$xo_supply_out/xen-orchestra.spdx.json" xen-orchestra-supply.spdx.json
   install -m 0644 "$xo_supply_out/xen-orchestra.cdx.json" xen-orchestra-supply.cdx.json
@@ -156,7 +158,6 @@ else
 fi
 
 stage_begin inventory-verification
-(cd "$xo_supply_out" && sha256sum --check --strict SHA256SUMS)
 nix-store --query --references "$xo_supply_out" | grep -Fx -- "$xo_out" >/dev/null
 cache_url=https://xen-orchestra-ce.cachix.org
 cache_key='xen-orchestra-ce.cachix.org-1:WAOajkFLXWTaFiwMbLidlGa5kWB7Icu29eJnYbeMG7E='

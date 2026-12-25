@@ -6,7 +6,7 @@
       name = "xen-orchestra-ce";
       phases = ["evidence"];
       order = {
-        evidence = 3;
+        evidence = 2;
       };
       dependencies = [];
       requirements = ["deterministic"];
@@ -17,7 +17,7 @@
       name = "xen-orchestra-supply-protector";
       phases = ["evidence"];
       order = {
-        evidence = 4;
+        evidence = 3;
       };
       dependencies = [];
       requirements = ["deterministic" "producer-binding"];

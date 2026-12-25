@@ -12,16 +12,5 @@
       dependencies = [];
       requirements = ["deterministic"];
     };
-    checks-x86_64-linux-sbomnix-runtime = {
-      owner = "ci/inventory";
-      attribute = "checks.x86_64-linux.sbomnix-runtime";
-      name = "sbomnix-runtime";
-      phases = ["evidence"];
-      order = {
-        evidence = 2;
-      };
-      dependencies = [];
-      requirements = ["deterministic"];
-    };
   };
 }
