@@ -52,3 +52,11 @@ runs:
         [[ $(nix config show cores) == "$cores" ]]
         printf 'Effective max-jobs: %s; cores: %s\n' \
           "$(nix config show max-jobs)" "$(nix config show cores)"
+        if [[ $GITHUB_JOB == security && $GITHUB_REPOSITORY == closure-labs/maestro &&
+              $GITHUB_WORKFLOW_REF == "closure-labs/maestro/.github/workflows/ci.yml@$GITHUB_REF" ]]; then
+          # Batch the two cold nixpkgs reads before either verifier starts.
+          # Keep the setup public-only. Normal flake loading handles any miss.
+          timeout --kill-after=2s 25s bash "$GITHUB_ACTION_PATH/verification-sources.sh" \
+            "$nix_cli" "$GITHUB_ACTION_PATH/../../../flake.lock" ||
+            echo 'Verification source prefetch incomplete. Using normal flake resolution.'
+        fi

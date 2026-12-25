@@ -52,7 +52,8 @@ in {
       MAESTRO_SECURITY_NATIVE_CHECK_SOURCE=${../_source/security-native-check.py}
       export MAESTRO_DECISION_CORE MAESTRO_SECURITY_NATIVE_CHECK_SOURCE
     '';
-    runtimeInputs = commonInputs ++ [pkgs.python3];
+    # The verifier reads local evidence and policy with the Python standard library.
+    runtimeInputs = [pkgs.python3];
     source = ../_source/security-native-check.sh;
   };
   source-security = mkCommand {

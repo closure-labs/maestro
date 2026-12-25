@@ -6,6 +6,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+import tempfile
 import unittest
 
 
@@ -41,6 +42,38 @@ class TaskSets(unittest.TestCase):
                     self.assertEqual(launch(arguments, **HOSTED, GITHUB_JOB=job), expected)
         for task in ('ci:repository-audit:flake', 'ci:repository-audit:format'):
             self.assertIn(task, sets['jobs']['audit'])
+
+    def test_xo_prefetch_only_overlaps_appliance_and_never_selects_its_result(self):
+        pin = json.loads((ROOT / '.tack/pins.lock.json').read_text())['xo-nixpkg']
+        args = ['tasks', 'run', '--mode', 'single', '--option', 'packages:pkgs!', '', 'ci:build:appliance']
+        expected = args[:2] + ['--option', 'maestroTaskSet:string', 'qualification'] + args[2:]
+        with tempfile.TemporaryDirectory() as tmp:
+            nix = Path(tmp) / 'nix'
+            hosted = dict(HOSTED, GITHUB_JOB='qualification', HOME=tmp, MAESTRO_CI_NIX_BIN=str(nix),
+                          GH_TOKEN='fixture', NIX_CONFIG='fixture')
+            for delay, status in ((0, 0), (30, 17)):
+                # The native stub waits on stdin while prefetch fails or stalls.
+                nix.write_text(f'#!{sys.executable}\nimport json, os, sys, time\n'
+                               'assert "GH_TOKEN" not in os.environ and "NIX_CONFIG" not in os.environ\n'
+                               'print(json.dumps(sys.argv[1:]), flush=True)\n'
+                               f'time.sleep({delay})\nsys.exit(1)\n')
+                nix.chmod(0o700)
+                with subprocess.Popen([launcher, *args], env=dict(hosted, TEST_TASK_STATUS='stdin'),
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as task:
+                    self.assertIn(b'XO source prefetch started', task.stderr.readline())
+                    self.assertEqual(json.loads(task.stderr.readline()), [
+                        '--extra-experimental-features', 'nix-command', '--option', 'substituters', 'https://cache.nixos.org/',
+                        '--option', 'netrc-file', '/dev/null', '--option', 'access-tokens', '',
+                        'store', 'prefetch-file', '--unpack', '--name', 'source', '--expected-hash', pin['narHash'],
+                        f"https://github.com/closure-labs/xo-nixpkg/archive/{pin['rev']}.tar.gz"])
+                    out, _ = task.communicate(f'{status}\n'.encode(), timeout=4)
+                    self.assertEqual(task.returncode, status)
+                    self.assertEqual(out.decode().split('\0')[:-1], expected)
+            for arguments, changes in ((args[:-1] + ['ci:build:installer'], {}), (args, dict(GITHUB_JOB='audit')),
+                                       (args, dict(GITHUB_ACTIONS='false')), (args, dict(GITHUB_REPOSITORY='fork'))):
+                result = subprocess.run([launcher, *arguments], env=dict(hosted, **changes), capture_output=True,
+                                        check=True, timeout=4)
+                self.assertNotIn(b'prefetch', result.stderr)
 
     def test_plan_uses_one_scope_for_all_ci_events(self):
         args = ['tasks', 'run', '--mode', 'single', '--option', 'packages:pkgs!', '', 'ci:graph:plan']

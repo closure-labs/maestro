@@ -87,4 +87,16 @@ result=$(GITHUB_ACTIONS=false bash "$temporary/nix" --version)
 if GITHUB_ACTIONS=true MAESTRO_CI_NIX_BIN='' bash "$temporary/nix"; then exit 1; fi
 if GITHUB_ACTIONS=true MAESTRO_CI_NIX_BIN="$temporary/missing" bash "$temporary/nix"; then exit 1; fi
 if GITHUB_ACTIONS=true MAESTRO_CI_NIX_BIN=relative bash "$temporary/nix"; then exit 1; fi
+# Only the verifier's two pinned inputs may be copied in one public request.
+prefetch="$root/.github/actions/setup-nix/verification-sources.sh"
+printf '#!%s\n' "$BASH" >"$temporary/bin/nix-store"
+cat >>"$temporary/bin/nix-store" <<'STUB'
+set -eu
+[[ $# == 5 && $1 == --print-fixed-path && $2 == --recursive && $3 == sha256 && $5 == source ]]
+printf '/nix/store/%.32s-source\n' "$(printf '%s' "$4" | sha256sum)"
+STUB
+result=$(bash "$prefetch" "$temporary/bin/nix" "$root/flake.lock")
+grep -Ex 'selected-runtime <copy> <--from> <https://cache.nixos.org/>( </nix/store/[0-9a-f]{32}-source>){2}' <<<"$result"
+jq '.nodes[.nodes[.root].inputs.nixpkgs].locked.narHash = "--no-check-sigs"' "$root/flake.lock" >"$temporary/broken.lock"
+if bash "$prefetch" "$temporary/bin/nix" "$temporary/broken.lock"; then exit 1; fi
 echo 'Hosted resource budgets, public cache precedence and Nix runtime selection fixtures passed'
