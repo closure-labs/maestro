@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "waits": [
+    {
+      "fixed": {
+        "detail": "merged upstream",
+        "kind": "review"
+      },
+      "location": "modules/ci/inventory/_lib/sbomnix.nix",
+      "note": "Compare metadata, derivations and inventory coverage without nixmeta.",
+      "ref": "tiiuae/sbomnix#294"
+    }
+  ]
+}

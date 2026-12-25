@@ -2,6 +2,7 @@
   inherit (import ../../../features/development/_lib/task-helpers.nix {}) withFlake runFlakePackage;
 in {
   tasks = {
+    "ci:upstream".exec = runFlakePackage "maestro-ci-upstream" "";
     "ci:preflight".exec = runFlakePackage "maestro-ci-preflight" "";
     "ci:flake:validate".exec = runFlakePackage "maestro-ci-flake-validation" "";
     "ci:source-security".exec = runFlakePackage "maestro-ci-source-security" "";
