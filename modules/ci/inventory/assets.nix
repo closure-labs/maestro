@@ -11,6 +11,8 @@
       text = ''
         export MAESTRO_CI_TIME=${pkgs.time}/bin/time
         ${builtins.readFile ../checks/_source/measure-phase.sh}
+        MAESTRO_PROFILE_PYTHON=${pkgs.python3}/bin/python3
+        MAESTRO_PROFILE_CLIENT=${./_source/profile-client.py}
         export MAESTRO_SPDX_SCHEMA=${pkgs.fetchurl {
           url = "https://raw.githubusercontent.com/spdx/spdx-spec/v2.3/schemas/spdx-schema.json";
           hash = "sha256-I5IIt6woezz12amvI/nWmGOXEQKl4Vh6J6OYtDSQuJs=";

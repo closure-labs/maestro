@@ -19,7 +19,7 @@ in {
     name = "qualification-restore";
     prefix = ''
       MAESTRO_DECISION_CORE=${../../../ci/authority/_source/decisions}
-      export PYTHONPATH=${../../../ci/authority/_source/decisions}
+      export PYTHONPATH=${../../../ci/authority/_source/decisions}:${../../../ci/authority/_source/distribution}
       MAESTRO_DISTRIBUTION_CACHE_SOURCE=${../../../ci/graph/_source/distribution-cache.py}
       MAESTRO_QUALIFICATION_RESTORE_SOURCE=${../_source/qualification-restore.py}
       MAESTRO_QUALIFICATION_CACHE_CONFIG=${common.qualificationCacheConfig}

@@ -9,19 +9,31 @@ runs:
       shell: bash
       run: python3 "$GITHUB_ACTION_PATH/disk.py"
 
+    - name: Select the reviewed Determinate release
+      id: release
+      shell: bash
+      run: |
+        # Resolve beside the trusted action, including when it runs from a separate controller.
+        version=$(python3 "$GITHUB_ACTION_PATH/determinate-release.py" locked "$GITHUB_ACTION_PATH/../../../flake.lock")
+        [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
     - name: Install Determinate Nix
       uses: DeterminateSystems/determinate-nix-action@61cbfe2efc2d4e7a8a6d56967c3c1058e846c858 # v3.21.9
       with:
+        source-tag: v${{ steps.release.outputs.version }}
         extra-conf: |
           substituters = https://cache.nixos.org/
 
     - name: Enforce the public CI substituter baseline
       shell: bash
+      env:
+        EXPECTED_DETERMINATE_VERSION: ${{ steps.release.outputs.version }}
       run: |
         nix_cli=$(readlink -f "$(command -v nix)")
         nix_version=$("$nix_cli" --version)
         printf 'Hosted Nix: %s (%s)\n' "$nix_version" "$nix_cli"
-        [[ $nix_version == *Determinate* ]]
+        [[ $nix_version == "nix (Determinate Nix $EXPECTED_DETERMINATE_VERSION) "* ]]
         determinate-nixd auth logout
         printf 'substituters = https://cache.nixos.org/\n' |
           sudo tee -a /etc/nix/nix.custom.conf >/dev/null

@@ -13,6 +13,7 @@ from unittest.mock import patch, mock_open
 
 BASE = Path(__file__).parents[4]
 sys.path.insert(0, str(BASE / 'modules/ci/authority/_source/decisions'))
+sys.path.insert(0, str(BASE / 'modules/ci/authority/_source/distribution'))
 
 
 def load(name, relative):

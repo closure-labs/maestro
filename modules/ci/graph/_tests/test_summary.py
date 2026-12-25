@@ -13,6 +13,30 @@ spec.loader.exec_module(summary)
 
 
 class ObservedSummary(unittest.TestCase):
+    def test_signing_timings_exclude_unknown_steps_and_payloads(self):
+        start = '2026-12-24T22:37:14Z'
+        finish = '2026-12-24T22:40:18Z'
+        step = dict(name='Download inventory to sign', conclusion='success',
+                    started_at=start, completed_at=finish, inputs='private')
+        job = dict(name='Sign protected-main qualification', status='completed',
+                   conclusion='success', started_at=start, completed_at=finish,
+                   steps=[step, dict(step, name='unrelated')])
+        row, = summary.summarize([{'jobs': [job]}], None)
+        self.assertEqual(row['phases'], [dict(name=step['name'], conclusion='success', elapsedSeconds=184)])
+        self.assertEqual(summary.phase_timings(dict(job, name='other')), [])
+
+    def test_phase_durations_distinguish_skips_failures_and_zero_seconds(self):
+        ts = '2026-12-24T22:37:14Z'
+        step = dict(name='Download already-qualified media', started_at=ts,
+                    completed_at=ts, conclusion='success')
+        rows = summary.phase_timings(dict(name='Build, scan and boot appliance', steps=[
+            step, dict(step, conclusion='skipped'), dict(step, conclusion=None),
+            dict(step, completed_at=None), dict(step, started_at='bad'),
+            dict(step, completed_at='2026-12-24T22:37:11Z'),
+            dict(step, conclusion='failure', completed_at='2026-12-24T22:37:19Z')]))
+        self.assertEqual([r['elapsedSeconds'] for r in rows], [0, None, None, None, None, None, 5])
+        self.assertEqual(rows[-1]['conclusion'], 'failure')
+
     def test_native_activities_are_deduplicated_without_inventing_execution(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

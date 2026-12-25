@@ -82,7 +82,10 @@ in {
   };
   update-locks = mkCommand {
     name = "update-locks";
-    runtimeInputs = commonInputs;
+    prefix = ''
+      export MAESTRO_DETERMINATE_RELEASE=${../../../../.github/actions/setup-nix/determinate-release.py}
+    '';
+    runtimeInputs = commonInputs ++ [pkgs.python3];
     source = ../_source/update-locks.sh;
   };
 }

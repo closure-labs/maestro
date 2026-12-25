@@ -14,6 +14,12 @@ is an internal step input restricted to an explicitly required CI run: it
 cannot enable publication discovery, release selection or registry fallback.
 It does not authenticate or authorize its contents by itself.
 
+Candidate creation and restore load the distribution path selector from a
+separate Nix source directory. Only these two callers include it in their Python
+search path. The inventory generator and verifier keep their full decisions
+directory, so a selector-only edit leaves those inputs stable. Changes to the
+actual distribution, policy, generator or verifier still invalidate evidence.
+
 Candidate creation and qualification restore each evaluate three projections
 of the checked-out revision. Two select the exact package and NixOS output paths
 named by the publication plan, including the appliance. The third reads the

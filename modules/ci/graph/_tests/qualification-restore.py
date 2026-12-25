@@ -23,8 +23,19 @@ def load(name):
     return module
 
 
+sys.path.insert(0, str(Path(__file__).parents[4] / 'modules/ci/authority/_source/distribution'))
 restore = load('qualification-restore')
 health = load('security-native-check')
+
+
+class DistributionDependency(unittest.TestCase):
+    def test_selector_is_separate_from_the_inventory_decision_core(self):
+        source = Path(__file__).parents[4] / 'modules/ci/authority/_source'
+        self.assertEqual(Path(restore.distribution_paths.__file__).resolve(),
+                         (source / 'distribution/distribution_paths.py').resolve())
+        self.assertFalse((source / 'decisions/distribution_paths.py').exists())
+
+
 ROOT = '/nix/store/' + 'a' * 32 + '-fixture'
 REVISION = 'b' * 40
 NAR = 'sha256-' + 'A' * 43 + '='
