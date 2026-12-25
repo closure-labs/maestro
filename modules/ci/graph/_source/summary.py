@@ -9,6 +9,48 @@ from pathlib import Path
 import subprocess
 
 
+# Selected GitHub step names are fixed. Never put action inputs or log text in the report.
+PHASES = {
+    'Build, scan and boot appliance': {
+        'Build appliance and operator tools', 'Build installer ISO',
+        'Download already-qualified media', 'Download reusable supply evidence',
+        'Assemble qualified media and evidence', 'Upload installer and SBOM assets',
+        'Authenticate producer and prefer exact Nix cache outputs before transport',
+        'Scan current databases beside the realized qualification outputs',
+        'Bind exact scanned distribution and retain its closure transport',
+        'Retain exact distribution transport separately', 'Boot the installer ISO',
+        'Bind executed or verified retained boot evidence',
+    },
+    'Verify release evidence': {
+        'Validate complete fresh native qualification without importing candidate code',
+    },
+    'Sign protected-main qualification': {
+        'Download inventory to sign', 'Validate protected source before signing',
+        'Download protected-main native security report',
+    },
+}
+
+
+def phase_timings(job):
+    selected = PHASES.get(job['name'], ())
+    result = []
+    for step in job.get('steps') or ():
+        if step.get('name') not in selected:
+            continue
+        elapsed = None
+        outcome = step.get('conclusion')
+        if outcome and outcome != 'skipped' and step.get('started_at') and step.get('completed_at'):
+            try:
+                start, end = (dt.datetime.fromisoformat(step[key].replace('Z', '+00:00'))
+                              for key in ('started_at', 'completed_at'))
+                if end >= start:
+                    elapsed = round((end - start).total_seconds(), 3)
+            except (ValueError, TypeError, AttributeError):
+                pass
+        result.append(dict(name=step['name'], conclusion=outcome, elapsedSeconds=elapsed))
+    return result
+
+
 def activities(directory):
     builds, substitutes, incomplete = set(), set(), 0
     by_job = {'audit': set(), 'builds': set()}
@@ -67,7 +109,7 @@ def summarize(pages, now):
             stop = dt.datetime.fromisoformat(end.replace('Z', '+00:00')) if end else now
             elapsed = round(max(0, (stop-start).total_seconds()), 3)
         rows.append(dict(name=job['name'], status=job['status'], conclusion=job.get('conclusion'),
-                         elapsedSeconds=elapsed, completed=bool(end)))
+                         elapsedSeconds=elapsed, completed=bool(end), phases=phase_timings(job)))
     return rows
 
 
@@ -109,6 +151,13 @@ def main():
             for row in jobs:
                 suffix = '' if row['completed'] else ' (elapsed; still running)'
                 out.write(f"| {row['name']} | {row['conclusion'] or row['status']} | {row['elapsedSeconds']}{suffix} |\n")
+            phases = [p for j in jobs for p in j['phases']]
+            if phases:
+                out.write('\n| Selected step | Result | Seconds |\n| --- | --- | --- |\n')
+                for phase in phases:
+                    duration = phase['elapsedSeconds']
+                    out.write(f"| {phase['name']} | {phase['conclusion'] or 'incomplete'} | "
+                              f"{duration if duration is not None else '—'} |\n")
             out.write(f"\nBoot evidence disposition: **{evidence}**. Timing API diagnostic: {error or 'available'}.\n")
             out.write(f"\nObserved source-build derivations: {len(native['buildDerivationsObserved'])}; substitution paths: {len(native['substitutionPathsObserved'])}. Failed or incomplete traces: {native['incompleteOrFailedTraceCount']}. Raw events and native realization manifests are retained. Skipped execution is never counted as a new test.\n")
             out.write(f"\nDistinct derivations with build starts in both audit and qualification: {len(native['auditAndQualificationBuilds'])}.\n")
