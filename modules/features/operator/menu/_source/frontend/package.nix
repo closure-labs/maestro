@@ -12,7 +12,6 @@
   makeWrapper,
   nix,
   rustPlatform,
-  repoRootDefault ? null,
 }: let
   runtimePath = lib.makeBinPath [
     bash
@@ -26,18 +25,7 @@
     jq
     nix
   ];
-  wrapperArgs =
-    lib.optionals (repoRootDefault != null) [
-      "--set-default"
-      "MAESTRO_SYSTEM_ROOT"
-      repoRootDefault
-    ]
-    ++ [
-      "--prefix"
-      "PATH"
-      ":"
-      runtimePath
-    ];
+  wrapperArgs = ["--prefix" "PATH" ":" runtimePath];
 in
   rustPlatform.buildRustPackage {
     pname = "maestro-menu";
