@@ -79,6 +79,51 @@ class ClosureNix(Nix):
         return super().__call__(args)
 
 
+with tempfile.TemporaryDirectory() as temporary, patch.object(cache, 'command', side_effect=Nix()):
+    base = Path(temporary)
+    # Golden PAX bytes from the original staged tar exporter for the Nix fixture.
+    for limit in (512, 777, 10240, 10241):
+        with patch.object(cache, 'PART_BYTES', limit):
+            directory = base / str(limit)
+            manifest = cache.export(directory, roots)
+            names = cache.validate_manifest(directory, manifest)
+            archive = b''.join((directory / name).read_bytes() for name in names)
+            assert len(archive) == manifest['archiveSize'] == 10240
+            assert hashlib.sha256(archive).hexdigest() == manifest['archiveSha256'] == (
+                '9b5278224f19d0236f8f3c4932470c11fa30b712e6616b63e751fd131da98858')
+            assert len(names) == (len(archive) + limit - 1) // limit
+            for index, name in enumerate(names):
+                assert (directory / name).read_bytes() == archive[index * limit:(index + 1) * limit]
+
+    # Failure after a completed part must also remove the unfinished part.
+    failed = base / 'failed'
+    failed.mkdir()
+    retained = failed / 'unrelated'
+    retained.write_bytes(b'keep')
+    with patch.object(cache, 'PART_BYTES', 777):
+        for key, limit in [('MAX_BYTES', 10239), ('MAX_MEMBERS', 2), ('PART_BYTES', 10)]:
+            with patch.object(cache, key, limit):
+                reject(lambda: cache.export(failed, roots))
+                assert list(failed.iterdir()) == [retained]
+
+        def interrupt(source, archive):
+            archive.write(b'x' * 800)
+            raise OSError('export interrupted')
+
+        with patch.object(cache, 'pack', side_effect=interrupt):
+            reject(lambda: cache.export(failed, roots))
+        assert list(failed.iterdir()) == [retained] and retained.read_bytes() == b'keep'
+
+        def collision(source, archive):
+            (failed / 'distribution-cache.tar.part-001').write_bytes(b'other')
+            archive.write(b'x' * 800)
+
+        with patch.object(cache, 'pack', side_effect=collision):
+            reject(lambda: cache.export(failed, roots))
+        assert not (failed / 'distribution-cache.tar.part-000').exists()
+        assert (failed / 'distribution-cache.tar.part-001').read_bytes() == b'other'
+
+
 with tempfile.TemporaryDirectory() as temporary:
     base = Path(temporary)
     nix = Nix()

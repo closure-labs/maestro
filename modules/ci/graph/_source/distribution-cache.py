@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Transport authenticated exact Nix closures between jobs without a public cache."""
 import argparse
+from contextlib import ExitStack
 import os
 import sys
 import time
@@ -146,9 +147,55 @@ def safe_name(name):
     return name
 
 
+class _PartWriter:
+    """Hash the deterministic tar stream and split it without a staging archive."""
+    def __init__(self, directory, rollback):
+        self.directory = directory
+        self.rollback = rollback
+        self.parts = {}
+        self.target = None
+        self.archive_hash = hashlib.sha256()
+        self.size = 0
+
+    def tell(self):
+        return self.size
+
+    def close_part(self):
+        if self.target is not None:
+            self.target.close()
+            self.parts[self.name] = {'sha256': self.part_hash.hexdigest(), 'size': self.written}
+            self.target = None
+
+    def write(self, data):
+        # Include PAX headers, end markers and record padding in the byte budget.
+        require(self.size + len(data) <= MAX_BYTES, 'Distribution archive exceeds 32 GiB transport budget')
+        self.archive_hash.update(data)
+        view = memoryview(data)
+        while view:
+            if self.target is None:
+                index = len(self.parts)
+                require(index < 1000, 'Too many distribution transport parts')
+                self.name = f'distribution-cache.tar.part-{index:03d}'
+                path = self.directory / self.name
+                self.target = path.open('xb')
+                self.rollback.callback(path.unlink, missing_ok=True)
+                self.rollback.callback(self.target.close)
+                self.part_hash = hashlib.sha256()
+                self.written = 0
+            block = view[:PART_BYTES - self.written]
+            require(self.target.write(block) == len(block), 'Short distribution part write')
+            self.part_hash.update(block)
+            self.written += len(block)
+            self.size += len(block)
+            view = view[len(block):]
+            if self.written == PART_BYTES:
+                self.close_part()
+        return len(data)
+
+
 def pack(cache, archive):
     count, total = 0, 0
-    with tarfile.open(archive, 'w', format=tarfile.PAX_FORMAT) as output:
+    with tarfile.open(fileobj=archive, mode='w', format=tarfile.PAX_FORMAT, copybufsize=1024 * 1024) as output:
         for path in sorted(Path(cache).rglob('*')):
             require(not path.is_symlink() and (path.is_dir() or path.is_file()), 'Cache transport permits regular files and directories only')
             name = safe_name(path.relative_to(cache).as_posix())
@@ -166,7 +213,6 @@ def pack(cache, archive):
                 require(total <= MAX_BYTES, 'Distribution closure exceeds 32 GiB transport budget')
                 with path.open('rb') as handle:
                     output.addfile(info, handle)
-    require(Path(archive).stat().st_size <= MAX_BYTES, 'Distribution archive exceeds 32 GiB transport budget')
 
 
 def export(directory, roots):
@@ -175,36 +221,19 @@ def export(directory, roots):
     require(not any(path.name.startswith('distribution-cache.tar.part-') for path in directory.iterdir()), 'Refusing to overwrite an existing immutable distribution transport')
     expected = identities(roots)
     verify_roots(roots)
-    with tempfile.TemporaryDirectory() as temporary:
-        cache, archive = Path(temporary) / 'cache', Path(temporary) / 'distribution-cache.tar'
-        # Explicit fast compression avoids XZ's expensive default for transient
-        # multi-GiB CI transports. NAR identity is independent of compression.
-        command(['nix', 'copy', '--to', cache.as_uri() + '?compression=zstd&compression-level=3', *sorted(expected)], receipt_directory=directory)
-        require(cache.is_dir() and (cache / 'nix-cache-info').is_file(), 'Nix did not export a valid binary cache')
-        pack(cache, archive)
-        manifest = {'schema': 1, 'parts': {}, 'archiveSha256': digest(archive), 'archiveSize': archive.stat().st_size}
-        with archive.open('rb') as source:
-            index = 0
-            while True:
-                first = source.read(min(1024 * 1024, PART_BYTES))
-                if not first:
-                    break
-                name = f'distribution-cache.tar.part-{index:03d}'
-                require(index < 1000, 'Too many distribution transport parts')
-                path = directory / name
-                written = 0
-                hasher = hashlib.sha256()
-                with path.open('xb') as target:
-                    block = first
-                    while block:
-                        target.write(block)
-                        hasher.update(block)
-                        written += len(block)
-                        if written >= PART_BYTES:
-                            break
-                        block = source.read(min(1024 * 1024, PART_BYTES - written))
-                manifest['parts'][name] = {'sha256': hasher.hexdigest(), 'size': written}
-                index += 1
+    with ExitStack() as rollback:
+        archive = _PartWriter(directory, rollback)
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary) / 'cache'
+            # Explicit fast compression avoids XZ's expensive default for transient
+            # multi-GiB CI transports. NAR identity is independent of compression.
+            command(['nix', 'copy', '--to', cache.as_uri() + '?compression=zstd&compression-level=3', *sorted(expected)], receipt_directory=directory)
+            require(cache.is_dir() and (cache / 'nix-cache-info').is_file(), 'Nix did not export a valid binary cache')
+            pack(cache, archive)
+            archive.close_part()
+        manifest = {'schema': 1, 'parts': archive.parts, 'archiveSha256': archive.archive_hash.hexdigest(),
+                    'archiveSize': archive.size}
+        rollback.pop_all()
         return manifest
 
 

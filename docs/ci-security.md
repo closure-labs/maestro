@@ -383,6 +383,13 @@ manifest and verifies the complete bounded archive and exact requested roots.
 NAR and ISO artifact uploads use compression level zero to avoid recompressing
 already compressed payloads. Existing unchanged-media reuse remains in place.
 
+The distribution exporter streams the deterministic PAX archive directly
+into exclusively created parts. It hashes the archive and each part during
+the write, including padding in the archive size limit. A failed export
+removes the parts it created. This avoids staging one complete tar file and
+reading it back twice. The manifest format, part boundaries, restore checks
+and protected signer's independent ISO download are unchanged.
+
 A local matched-input XO closure export measured 15.51 seconds with Zstandard
 versus 1,378.87 seconds with the old XZ default, with 43% more compressed archive
 bytes. An actual empty-store restore preserved all 74 path hashes and passed
