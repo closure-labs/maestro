@@ -18,6 +18,12 @@
           hash = "sha256-I5IIt6woezz12amvI/nWmGOXEQKl4Vh6J6OYtDSQuJs=";
         }}
         ${builtins.readFile ./_source/assets.sh}
+        if [[ ''${GITHUB_EVENT_NAME:-} == workflow_dispatch && ''${GITHUB_REF:-} == refs/heads/codex/staging/otel-pilot && $QUALIFICATION_MODE == qualify-media ]]; then
+          distribution=$(nix eval --accept-flake-config --raw "$flake_ref#packages.x86_64-linux.distribution-inventory.outPath")
+          "$MAESTRO_PROFILE_PYTHON" -I -B ${./_tests/compare-derivers.py} "$MAESTRO_PROFILE_CLIENT" \
+            "${config.packages.sbomnix}/${pkgs.python3.sitePackages}:${pkgs.python3.pkgs.makePythonPath config.packages.sbomnix.propagatedBuildInputs}" \
+            "$distribution" "$diagnostics/derivers.json"
+        fi
       '';
     };
   };
