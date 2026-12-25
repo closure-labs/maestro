@@ -106,10 +106,6 @@
         "attribute": "packages.x86_64-linux.sbomnix"
       },
       {
-        "name": "sbomnix-runtime",
-        "attribute": "checks.x86_64-linux.sbomnix-runtime"
-      },
-      {
         "name": "xen-orchestra-ce",
         "attribute": "packages.x86_64-linux.xen-orchestra-ce"
       },

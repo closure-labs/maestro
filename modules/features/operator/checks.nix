@@ -9,6 +9,14 @@
     ...
   }: let
     packages = inputs.self.packages.${system};
+    testMenu = import ./menu/_lib/launcher.nix {
+      inherit pkgs;
+      repoDir = "/checkout with spaces";
+      menu = pkgs.writeShellScriptBin "maestro-menu" ''
+        [[ $# == 2 && $1 == "two words" && $2 == --test ]] || exit 1
+        printf '%s\n' "$MAESTRO_SYSTEM_ROOT"
+      '';
+    };
     fixtureInputs = [
       pkgs.bash
       pkgs.coreutils
@@ -52,6 +60,8 @@
           ];
         };
         command = ''
+          test "$(env -u MAESTRO_SYSTEM_ROOT ${lib.getExe testMenu} 'two words' --test)" = '/checkout with spaces'
+          test "$(MAESTRO_SYSTEM_ROOT=/override ${lib.getExe testMenu} 'two words' --test)" = /override
           export MAESTRO_FIXTURE_NIXPKGS_LIB=${pkgs.path}/lib
           MAESTRO_SKIP_EVAL=1 bash ./modules/features/operator/_tests/run.sh
         '';

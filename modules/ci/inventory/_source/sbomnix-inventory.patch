@@ -1,0 +1,156 @@
+--- a/src/sbomnix/sbomdb.py
++++ b/src/sbomnix/sbomdb.py
+@@ -15,6 +15,7 @@
+ import pathlib
+ import re
+ import uuid
++from concurrent.futures import ThreadPoolExecutor
+ from datetime import datetime, timezone
+ from tempfile import NamedTemporaryFile
+ 
+@@ -25,6 +26,7 @@
+ from common.utils import LOG, df_to_csv_file, get_py_pkg_version
+ from nixgraph.graph import NixDependencies
+ from sbomnix.cdx import _drv_to_cdx_component, _drv_to_cdx_dependency, _vuln_to_cdx_vuln
++from sbomnix.inventory_index import dependency_index, dependencies
+ from sbomnix.meta import Meta
+ from sbomnix.nix import Store, find_deriver
+ from vulnxscan.vulnscan import VulnScan
+@@ -61,7 +63,7 @@
+         self.depth = depth
+         self._init_dependencies(nix_path)
+         self.df_sbomdb = None
+-        self.df_sbomdb_outputs_exploded = None
++        self._dependency_indexes = {}
+         self.flakeref = flakeref
+         self.meta = None
+         self.include_cpe = include_cpe
+@@ -113,26 +115,23 @@
+             src_paths = self.df_deps["src_path"].unique().tolist()
+             target_paths = self.df_deps["target_path"].unique().tolist()
+             paths = set(src_paths + target_paths)
+-        # Populate store based on the dependencies
+-        store = Store(self.buildtime, include_cpe=self.include_cpe)
+-        store.add_paths(paths)
+-        self.df_sbomdb = store.to_dataframe()
+-        # Join with meta information
+-        if include_meta:
+-            self._sbomdb_join_meta()
++        # The pinned metadata scan uses its own locked cache. Run one scan
++        # while the main thread resolves the closure, then join before export.
++        with ThreadPoolExecutor(max_workers=1) as worker:
++            if include_meta:
++                self.meta = Meta()
++                metadata = worker.submit(self.meta.get_nixpkgs_meta, self.flakeref)
++            store = Store(self.buildtime, include_cpe=self.include_cpe)
++            store.add_paths(paths)
++            self.df_sbomdb = store.to_dataframe()
++            if include_meta:
++                self._sbomdb_join_meta(metadata.result())
+         # Clean, drop duplicates, sort
+         self.df_sbomdb.replace(np.nan, "", regex=True, inplace=True)
+         self.df_sbomdb.drop_duplicates(subset=[self.uid], keep="first", inplace=True)
+         self.df_sbomdb.sort_values(by=["name", self.uid], inplace=True)
+-        self.df_sbomdb_outputs_exploded = self.df_sbomdb.explode("outputs")
+-
+-    def _sbomdb_join_meta(self):
+-        """Join self.df_sbomdb with meta information"""
+-        self.meta = Meta()
+-        if self.flakeref:
+-            df_meta = self.meta.get_nixpkgs_meta(self.flakeref)
+-        else:
+-            df_meta = self.meta.get_nixpkgs_meta()
++
++    def _sbomdb_join_meta(self, df_meta):
+         if df_meta is None or df_meta.empty:
+             LOG.warning(
+                 "Failed reading nix meta information: "
+@@ -158,33 +157,14 @@
+         By default, returns the list of unique `store_path` values
+         which includes the build and runtime dependencies of `drv`.
+         """
+-        # Find runtime dependencies
+-        # Runtime dependencies: drv.outputs matches with target_path
+-        dfr = None
+-        if self.df_deps is not None and not self.df_deps.empty:
+-            df = self.df_deps[self.df_deps["target_path"].isin(drv.outputs)]
+-            # Find the requested 'uid' values for the dependencies (df.src_path)
+-            dfr = self.df_sbomdb_outputs_exploded.merge(
+-                df, how="inner", left_on=["outputs"], right_on=["src_path"]
+-            ).loc[:, [uid]]
+-        # Find buildtime dependencies
+-        dfb = None
+-        if self.df_deps is not None and not self.df_deps.empty:
+-            # Buildtime dependencies: drv.store_path matches with target_path
+-            df = self.df_deps[self.df_deps["target_path"] == drv.store_path]
+-            # Find the requested 'uid' values for the dependencies (df.src_path)
+-            dfb = self.df_sbomdb.merge(
+-                df, how="inner", left_on=["store_path"], right_on=["src_path"]
+-            ).loc[:, [uid]]
+-        # Return list of unique dependencies including both build and runtime
+-        # dependencies as specified by the requested values (uid)
+-        if dfr is not None or dfb is not None:
+-            df = pd.concat([dfr, dfb], ignore_index=True)
+-            dep_uids = sorted(df[uid].unique().tolist())
+-            # Filter out dependencies to drv itself
+-            self_uid = getattr(drv, uid)
+-            return [uid for uid in dep_uids if uid != self_uid]
+-        return None
++        if self.df_deps is None or self.df_deps.empty:
++            return None
++        # The deduplicated graph is immutable across CycloneDX and SPDX.
++        if uid not in self._dependency_indexes:
++            self._dependency_indexes[uid] = dependency_index(
++                self.df_sbomdb.itertuples(), self.df_deps.itertuples(), uid
++            )
++        return dependencies(self._dependency_indexes[uid], drv, uid)
+ 
+     def _write_json(self, pathname, data, printinfo=False):
+         with open(pathname, "w", encoding="utf-8") as outfile:
+--- a/src/sbomnix/cpe.py
++++ b/src/sbomnix/cpe.py
+@@ -9,8 +9,9 @@
+ import string
+ import sys
+ 
+-from common.utils import LOG, LOG_SPAM, df_from_csv_file, df_log
++from common.utils import LOG, LOG_SPAM, df_from_csv_file
+ from sbomnix.dfcache import LockedDfCache
++from sbomnix.inventory_index import unique_vendors
+ 
+ ###############################################################################
+ 
+@@ -57,6 +58,9 @@
+                     required_cols,
+                 )
+                 sys.exit(1)
++            self._vendors = unique_vendors(
++                zip(self.df_cpedict["product"], self.df_cpedict["vendor"])
++            )
+ 
+     def _cpedict_vendor(self, product):
+         if not product or len(product) == 1:
+@@ -65,22 +69,7 @@
+         if self.df_cpedict is None:
+             LOG.log(LOG_SPAM, "missing cpedict")
+             return None
+-        df = self.df_cpedict[self.df_cpedict["product"] == product]
+-        if len(df) == 0:
+-            LOG.log(LOG_SPAM, "no matches for product '%s'", product)
+-            return None
+-        if len(df) != 1:
+-            # If there is more than one product with the same name,
+-            # we cannot determine which vendor name should be used for the CPE.
+-            # Therefore, if more than one product names match, treat it the
+-            # same way as if there were no matches (returning None).
+-            LOG.log(LOG_SPAM, "more than one match for product '%s':", product)
+-            df_log(df, LOG_SPAM)
+-            return None
+-
+-        vendor = df["vendor"].values[0]
+-        LOG.log(LOG_SPAM, "found vendor for product '%s': '%s'", product, vendor)
+-        return vendor
++        return self._vendors.get(product)
+ 
+     def _candidate_vendor(self, product):
+         """

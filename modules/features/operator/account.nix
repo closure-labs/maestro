@@ -1,4 +1,4 @@
-{...}: {
+{inputs, ...}: {
   den.aspects.operator.nixos = {
     # Den v0.16 can include this aspect through both host and user providers.
     key = "modules/features/operator/account/nixos";
@@ -7,7 +7,6 @@
         # SPDX-License-Identifier: Apache-2.0
         {
           config,
-          inputs,
           lib,
           pkgs,
           ...
@@ -26,8 +25,10 @@
           maestroctl = pkgs.callPackage ./cli/_source/package/package.nix {
             repoRootDefault = cfg.repoDir;
           };
-          maestroMenu = pkgs.callPackage ./menu/_source/frontend/package.nix {
-            repoRootDefault = cfg.repoDir;
+          maestroMenu = import ./menu/_lib/launcher.nix {
+            inherit pkgs;
+            inherit (cfg) repoDir;
+            menu = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.maestro-menu;
           };
         in {
           options.maestro.operator = {

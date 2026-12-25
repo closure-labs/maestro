@@ -27,6 +27,10 @@ files. `_source/`, `_tests/` and `_lib/` are private and never auto-imported.
 | Publication contracts | `modules/release/publication/` |
 | Inputs, follows, caches and generation | `modules/flake/` |
 
+The required `ci-plan-contract` audit target includes the packaged
+`sbomnix-runtime` fixtures. The appliance job uses the real scanner to generate
+inventory without rebuilding the test marker on a second runner.
+
 [Generated output ownership](feature-outputs.md) covers every existing audit,
 media, evidence and publication target. `lib.ciPlans.x86_64-linux` is generated
 from typed feature registrations. The committed graph plan data preserves

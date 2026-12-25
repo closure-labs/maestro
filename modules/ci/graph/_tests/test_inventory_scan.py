@@ -174,6 +174,11 @@ class Assembly(unittest.TestCase):
                     ('installer', [{'attribute': 'packages.x86_64-linux.installer-iso', 'outputs': {'out': str(iso)}}])):
                     target = root / (phase + '-transfer'); target.mkdir()
                     (target / 'manifest.json').write_text(json.dumps({'targets': targets}))
+                supply = root / 'xen-orchestra-supply-protector'
+                supply.mkdir()
+                for document in ('assertion.json', 'xen-orchestra.spdx.json', 'xen-orchestra.cdx.json'):
+                    (supply / document).write_text('{}')
+                (supply / 'SHA256SUMS').write_text(transfer.file_digest(supply / 'assertion.json') + '  assertion.json\n')
                 for name, body in {
                     'git': 'printf "%s\\n" "$GITHUB_SHA"',
                     'nix': 'case "$1" in eval) printf "%s\\n" "$MAESTRO_SYSTEM_ROOT/xen-orchestra-ce";; path-info) :;; *) exit 99;; esac',
@@ -199,13 +204,16 @@ class Assembly(unittest.TestCase):
                 self.assertFalse((diagnostics / 'generation.jsonl').exists())
                 if existing == 'matching':
                     self.check_fresh_generation(root, source, env, diagnostics)
+                    (supply / 'assertion.json').write_text('corrupt')
+                    (root / 'reached-inventory').unlink()
+                    for mode in ('qualify-media', 'qualify-media-reuse-evidence'):
+                        rejected = subprocess.run(['bash', str(source)], env=dict(env, QUALIFICATION_MODE=mode),
+                                                  capture_output=True, text=True, timeout=10)
+                        self.assertNotEqual(rejected.returncode, 0)
+                        self.assertIn('assertion.json: FAILED', rejected.stdout)
+                        self.assertFalse((root / 'reached-inventory').exists())
 
     def check_fresh_generation(self, root, source, env, diagnostics):
-        supply = root / 'xen-orchestra-supply-protector'
-        supply.mkdir()
-        for document in ('assertion.json', 'xen-orchestra.spdx.json', 'xen-orchestra.cdx.json'):
-            (supply / document).write_text('{}')
-        (supply / 'SHA256SUMS').write_text(transfer.file_digest(supply / 'assertion.json') + '  assertion.json\n')
         tool = root / 'sbomnix/bin/sbomnix'
         tool.parent.mkdir(parents=True)
         for path, body in {
