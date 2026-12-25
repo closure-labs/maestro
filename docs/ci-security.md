@@ -70,6 +70,22 @@ decision core is vendored in both repositories with the same adversarial suite;
 it introduces no third automation repository or runtime service. Keep both
 copies and their tests synchronized when changing a shared contract.
 
+## Determinate Nix releases
+
+Hosted setup reads the exact release from the lock beside the workflow's
+setup action. This also applies when a protected controller checks a separate
+candidate. The SHA-pinned installer action receives that release as its
+`source-tag`. Setup checks the installed CLI version before exporting it to
+later steps. No hosted build resolves a floating release at startup.
+
+The weekly lock updater checks the official Determinate and Linux installer
+releases, rejects drafts, prereleases and downgrades, and requests an exact
+FlakeHub version. It checks the resulting source revision against the release
+tag and verifies the Nix source and daemon versions before replacing the lock.
+The resulting lock change still requires Decider, independent review, patch
+compatibility and the normal CI checks. An unavailable or inconsistent
+upstream release stops the update and leaves the reviewed runtime in use.
+
 ## Human authority
 
 The repository-scoped Decider App authors content-addressed proposal PRs. Only a

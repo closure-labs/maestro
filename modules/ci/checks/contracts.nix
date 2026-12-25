@@ -231,6 +231,7 @@
           bash ./modules/ci/checks/_tests/update-pr.sh
           bash ./modules/ci/checks/_tests/prepare-xo-intake.sh
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/features/development/_tests/test_open_staged_pr.py
+          PYTHONDONTWRITEBYTECODE=1 python3 ./modules/features/development/_tests/test_determinate_release.py
           bash ./modules/ci/graph/_tests/qualification-cache.sh
           bash ./modules/ci/checks/_tests/fix-nix-hashes.sh
           bash ./modules/ci/checks/_tests/ci-runtime-config.sh
