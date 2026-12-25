@@ -52,6 +52,13 @@ that producer's signed state and media identity without fetching its old ISO.
 An unavailable or indirect origin requires fresh media qualification. The
 retained installer still undergoes full inventory and boot verification.
 
+On an inventory refresh, the full installer check runs alongside sbomnix.
+The generator works on the pinned appliance in a private directory without
+the GitHub token. Both operations must succeed, the state must be unchanged,
+and the media identity must match before staging any installer or generated
+SBOM. The separate boot check still authenticates the retained bytes. Logs
+report the verification duration and the wait after generation separately.
+
 Every successful local/cache path still passes the existing exact root/NAR
 verification. A mismatching NAR is an integrity failure, never a cache miss.
 Unused artifact parts are not fetched or validated on a local/cache hit; the
