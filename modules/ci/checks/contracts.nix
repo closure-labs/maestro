@@ -25,6 +25,10 @@
       inherit lib pkgs;
       devenv = pkgs.writeShellScriptBin "devenv" ''
         printf '%s\0' "$@"
+        if [[ ''${TEST_TASK_STATUS:-} == stdin ]]; then
+          read -r -t 5 status || exit 99
+          exit "$status"
+        fi
       '';
     };
     releaseHealthFixtures = import ../security/_lib/release-health-fixtures.nix {inherit mkSourceCheck pkgs;};

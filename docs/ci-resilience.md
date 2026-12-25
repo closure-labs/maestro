@@ -83,6 +83,12 @@ media result. Missing media still permits bounded discovery of older candidates;
 invalid authenticated evidence still blocks. A stalled older-run fixture proves
 that already verified matching media keeps the `refresh-evidence` route.
 
+The hosted appliance task can prefetch the public XO source while devenv
+starts. It uses the revision and NAR hash in `.tack/pins.lock.json`, with
+an eight-second limit and no inherited tokens. A miss, failure or timeout
+leaves the pinned Tack fetch in charge. The foreground task determines the
+exit status.
+
 ## Package 2: bounded operations and queues
 
 The weekly clean-store consumer uses the repository's Cachix cache and
