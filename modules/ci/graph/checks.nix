@@ -68,6 +68,8 @@
         assert builtins.attrNames inputs.self.nixosConfigurations == ["maestro"];
         assert packages.distribution-inventory.qualification.system != appliance.system.build.toplevel.outPath;
         assert builtins.all (binding: builtins.elem binding.root (builtins.attrValues packages.distribution-inventory.qualification.roots)) packages.distribution-inventory.qualification.bindings;
+        assert inputs.self.lib.ciApplianceAdmission.${system}.determinate == appliance.nix.package.upstream.outPath;
+        assert inputs.self.lib.ciApplianceAdmission.${system}.xo == packages.xen-orchestra-ce.outPath;
         assert qualificationInputs.evidence.toplevel == inputs.self.nixosConfigurations.maestro.config.system.build.toplevel.outPath;
         assert qualificationInputs.media.dependencies.installerIso == packages.installer-iso.outPath;
         assert qualificationInputs.media.derivations.installerIso == packages.installer-iso.drvPath;

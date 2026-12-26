@@ -13,7 +13,7 @@ No ruleset, review policy, publication flag, cache trust or findings acceptance
 changes here. The local `ci:flake:validate` task remains a developer convenience;
 there is no second automatic ordinary-flake workflow.
 
-## Timing the security fixtures
+## Timing the fixtures
 
 Within the single `security-fixtures` derivation, preparation, contract and
 preflight tests run in separate writable source trees, homes and temporary
@@ -22,6 +22,14 @@ directories. The runner uses at most three workers and respects
 Each group reports its duration and exit status. A failure in any group
 fails the derivation. Run the isolated failure and workspace checks with
 `bash modules/ci/security/_tests/group-contract.sh`.
+
+`automation-fixtures` uses the same runner for qualification resolution,
+event routing and the remaining automation checks. Each group constructs
+its own fixtures. The shared deadline tests still run sequentially within
+the resolver group. `ci-graph-fixtures` uses the same worker limit for
+Python tests. It groups tests by module except for the independent
+`NativePlan` cases, each of which creates its own Git repository. Discovery
+errors, an empty suite, missing results or any failed worker block the audit.
 
 Use the audit artifact's `timings.summary.json` for the flake-check phase.
 For individual builds, match `nix.build.result` records in the flake-check

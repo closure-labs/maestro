@@ -18,12 +18,28 @@ options=(--option narinfo-cache-negative-ttl 0 --option narinfo-cache-positive-t
   --option require-sigs true --option substitute true
   --option max-jobs 0 --option builders '' --option fallback false)
 
+# Record only fixed labels and timing. A diagnostic failure cannot replace
+# the external command's exit status or cause another attempt.
+time_cache() {
+  local phase=$1 started=$EPOCHREALTIME status=0 finished
+  shift
+  "$@" || status=$?
+  finished=$EPOCHREALTIME
+  if [[ -n ${RUNNER_TEMP:-} && -d $RUNNER_TEMP/maestro-qualification-diagnostics ]]; then
+    printf '{"phase":"%s","elapsedMilliseconds":%d,"exitCode":%d}\n' \
+      "$phase" "$(( (${finished//[.,]/} - ${started//[.,]/}) / 1000 ))" "$status" \
+      >>"$RUNNER_TEMP/maestro-qualification-diagnostics/admission.jsonl" || echo 'Admission timing unavailable' >&2
+  fi
+  return "$status"
+}
 advertised=false
+phase=xo-upstream
 for cache in "${caches[@]:1}"; do
-  if nix path-info "${options[@]}" --store "$cache" "$1"; then
+  if time_cache "$phase" nix path-info "${options[@]}" --store "$cache" "$1"; then
     advertised=true
     break
   fi
+  phase=xo-mirror
 done
 if [[ "$advertised" != true ]]; then
   echo 'Locked XO output is not advertised by either approved application cache; repair or republish the admitted output upstream before qualification.' >&2
@@ -33,7 +49,7 @@ fi
 # This is an output path, never a derivation: realise only substitutes its
 # closure. Disable local/remote builders and fallback independently as well.
 # A source-store copy would incorrectly require every dependency in one cache.
-if ! nix-store --realise "${options[@]}" "$1"; then
+if ! time_cache xo-realise nix-store --realise "${options[@]}" "$1"; then
   echo 'Locked XO closure cannot be substituted from the approved public caches; source builds are disabled.' >&2
   exit 1
 fi
@@ -43,5 +59,5 @@ signatures=()
 for cache in "${caches[@]}"; do
   signatures+=(--substituter "$cache")
 done
-nix store verify "${options[@]}" --recursive --sigs-needed 1 "${signatures[@]}" "$1"
+time_cache xo-verify nix store verify "${options[@]}" --recursive --sigs-needed 1 "${signatures[@]}" "$1"
 printf 'Locked XO closure bytes and signatures verified across the approved public caches.\n'

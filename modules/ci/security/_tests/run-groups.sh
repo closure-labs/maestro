@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Keep concurrent security fixtures inside a single derivation's CPU budget.
+# Keep concurrent fixtures inside a single derivation's CPU budget.
 set -euo pipefail
 
 if [[ ${1:-} == --group ]]; then
@@ -15,7 +15,7 @@ if [[ ${1:-} == --group ]]; then
   # Flush each suite's output together, including failures.
   status=0
   bash -eo pipefail "$group" >"$work/log" 2>&1 || status=$?
-  printf 'Security fixture group %s took %ss (exit %s)\n' "${group##*/}" "$SECONDS" "$status"
+  printf '%s fixture group %s took %ss (exit %s)\n' "${MAESTRO_FIXTURE_LABEL:-Security}" "${group##*/}" "$SECONDS" "$status"
   cat "$work/log"
   exit "$status"
 fi
