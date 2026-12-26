@@ -231,11 +231,15 @@
           touch "$out"
         '';
 
-      automation-fixtures = mkSourceCheck {
-        name = "automation-fixtures";
-        nativeBuildInputs = fixtureInputs ++ [pkgs.diffutils pkgs.gnutar pkgs.python3 (import ../graph/_lib/nix.nix {inherit pkgs;})];
-        command = ''
-          bash ./modules/ci/graph/_tests/ci-helpers.sh
+      automation-fixtures = let
+        resolver = pkgs.writeText "automation-resolver" ''
+          bash ./modules/ci/graph/_tests/ci-helpers.sh resolver
+        '';
+        routing = pkgs.writeText "automation-routing" ''
+          bash ./modules/ci/graph/_tests/ci-helpers.sh routing
+        '';
+        general = pkgs.writeText "automation-general" ''
+          bash ./modules/ci/graph/_tests/ci-helpers.sh general
           bash ./modules/ci/checks/_tests/update-pr.sh
           bash ./modules/ci/checks/_tests/prepare-xo-intake.sh
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/features/development/_tests/test_open_staged_pr.py
@@ -245,7 +249,15 @@
           bash ./modules/ci/checks/_tests/ci-runtime-config.sh
           bash ./modules/ci/checks/_tests/cache-validation.sh
         '';
-      };
+      in
+        mkSourceCheck {
+          name = "automation-fixtures";
+          nativeBuildInputs = fixtureInputs ++ [pkgs.diffutils pkgs.gnutar pkgs.python3 (import ../graph/_lib/nix.nix {inherit pkgs;})];
+          command = ''
+            MAESTRO_FIXTURE_LABEL=Automation bash ./modules/ci/security/_tests/run-groups.sh \
+              ${resolver} ${routing} ${general}
+          '';
+        };
 
       repository-policy = import ./_lib/repository-policy.nix {
         inherit lib pkgs;

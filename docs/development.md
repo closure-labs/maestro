@@ -523,6 +523,12 @@ pilot audit job's artifact) on success and failure. `audit.json` is the native
 Early preflight or evaluation failures can have only the summary. The upload
 never reruns an audit to obtain missing evidence.
 
+`maestro-qualification-diagnostics/admission.jsonl` records the duration in
+milliseconds and exit code for inventory preflight, the joint evaluation of
+the two cache paths, cache queries, XO substitution and recursive signature
+verification. These timings are diagnostic only. A full reuse run skips the
+appliance build and has no new admission measurement.
+
 `maestro-qualification-diagnostics` retains assembly stage durations, media and
 evidence plan manifests and timings, exact derivation/output identities, and
 Nix build logs. The logs record source builds and substitution outcomes; absence

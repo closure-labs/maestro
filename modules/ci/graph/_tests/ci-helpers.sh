@@ -2,6 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
 set -euo pipefail
+
+# Independent processes own the merge repository, mock artifacts and deadlines.
+case ${1:-all} in
+  all)
+    bash "$0" resolver
+    bash "$0" routing
+    exec bash "$0" general
+    ;;
+  resolver|routing|general) suite=$1 ;;
+  *) echo "Unknown CI fixture suite: $1" >&2; exit 2 ;;
+esac
+
 export INCOMING_SECRET_RESULT=success PREFLIGHT_RESULT=success AUDIT_RESULT=success SCAN_RESULT=success
 : "${MAESTRO_CI_CLASSIFY:?MAESTRO_CI_CLASSIFY must point to the packaged classifier}"
 : "${MAESTRO_CI_CLASSIFY_PATHS:?MAESTRO_CI_CLASSIFY_PATHS must point to the packaged path classifier}"
@@ -18,14 +30,6 @@ export INCOMING_SECRET_RESULT=success PREFLIGHT_RESULT=success AUDIT_RESULT=succ
 test_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/maestro-ci-helpers.XXXXXX")
 trap 'rm -rf -- "$temporary"' EXIT
-
-[[ $(printf '%s\n' README.md docs/ci.md VERSION modules/features/xcp-ng/template/_source/build.sh modules/ci/checks/contracts.nix modules/features/development/shell.nix modules/ci/checks/_lib/repository-policy.nix | "$MAESTRO_CI_CLASSIFY_PATHS") == false ]]
-[[ $(printf '%s\n' modules/features/platform/nix.nix | "$MAESTRO_CI_CLASSIFY_PATHS") == true ]]
-[[ $(printf '%s\n' modules/ci/graph/_lib/plans.json | "$MAESTRO_CI_CLASSIFY_PATHS") == true ]]
-[[ $(printf '%s\n' modules/features/installer/_source/qualification-assets.sh | "$MAESTRO_CI_CLASSIFY_PATHS") == true ]]
-[[ $(printf '%s\n' .github/workflows/ci.yml | "$MAESTRO_CI_CLASSIFY_PATHS") == true ]]
-[[ $(printf '%s\n' modules/ci/authority/_source/github/main-ruleset.json | "$MAESTRO_CI_CLASSIFY_PATHS") == false ]]
-[[ $(printf '%s\n' future/unknown-output | "$MAESTRO_CI_CLASSIFY_PATHS") == true ]]
 
 merge_fixture="$temporary/merge-group"
 mkdir -p "$merge_fixture/docs" "$merge_fixture/modules/features/platform"
@@ -51,134 +55,144 @@ git -C "$merge_fixture" add docs/divergent.md
 git -C "$merge_fixture" commit -qm divergent
 divergent_head=$(git -C "$merge_fixture" rev-parse HEAD)
 
-classifier_env=(
-  EVENT_NAME=merge_group
-  MAESTRO_INSTALLER_POLICY="$test_root/modules/ci/graph/_source/installer-policy.json"
-  MAESTRO_SYSTEM_ROOT="$merge_fixture"
-)
-[[ $(env "${classifier_env[@]}" MERGE_BASE_SHA="$merge_base" MERGE_HEAD_SHA="$irrelevant_head" "$MAESTRO_CI_CLASSIFY") == false ]]
-[[ $(env "${classifier_env[@]}" MERGE_BASE_SHA="$merge_base" MERGE_HEAD_SHA="$relevant_head" "$MAESTRO_CI_CLASSIFY") == true ]]
-[[ $(env "${classifier_env[@]}" MERGE_BASE_SHA= MERGE_HEAD_SHA= "$MAESTRO_CI_CLASSIFY" 2>/dev/null) == true ]]
-[[ $(env "${classifier_env[@]}" MERGE_BASE_SHA="$irrelevant_head" MERGE_HEAD_SHA="$divergent_head" "$MAESTRO_CI_CLASSIFY" 2>/dev/null) == true ]]
+if [[ $suite == general ]]; then
+  [[ $(printf '%s\n' README.md docs/ci.md VERSION modules/features/xcp-ng/template/_source/build.sh modules/ci/checks/contracts.nix modules/features/development/shell.nix modules/ci/checks/_lib/repository-policy.nix | "$MAESTRO_CI_CLASSIFY_PATHS") == false ]]
+  [[ $(printf '%s\n' modules/features/platform/nix.nix | "$MAESTRO_CI_CLASSIFY_PATHS") == true ]]
+  [[ $(printf '%s\n' modules/ci/graph/_lib/plans.json | "$MAESTRO_CI_CLASSIFY_PATHS") == true ]]
+  [[ $(printf '%s\n' modules/features/installer/_source/qualification-assets.sh | "$MAESTRO_CI_CLASSIFY_PATHS") == true ]]
+  [[ $(printf '%s\n' .github/workflows/ci.yml | "$MAESTRO_CI_CLASSIFY_PATHS") == true ]]
+  [[ $(printf '%s\n' modules/ci/authority/_source/github/main-ruleset.json | "$MAESTRO_CI_CLASSIFY_PATHS") == false ]]
+  [[ $(printf '%s\n' future/unknown-output | "$MAESTRO_CI_CLASSIFY_PATHS") == true ]]
 
-skip_plan='{"schema_version":3,"qualification":{"required":false,"mode":"skip","artifact_run_id":null,"media_run_id":null,"evidence_run_id":null,"media_input":null,"evidence_input":null},"publish_required":false}'
-reuse_plan='{"schema_version":3,"qualification":{"required":true,"mode":"reuse","artifact_run_id":42,"media_run_id":41,"evidence_run_id":40,"media_input":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","evidence_input":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"publish_required":true}'
-evidence_plan='{"schema_version":3,"qualification":{"required":true,"mode":"refresh-evidence","artifact_run_id":42,"media_run_id":41,"evidence_run_id":42,"media_input":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","evidence_input":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"publish_required":false}'
-media_reuse_plan='{"schema_version":3,"qualification":{"required":true,"mode":"qualify-media-reuse-evidence","artifact_run_id":42,"media_run_id":42,"evidence_run_id":40,"media_input":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","evidence_input":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"publish_required":false}'
-media_plan='{"schema_version":3,"qualification":{"required":true,"mode":"qualify-media","artifact_run_id":42,"media_run_id":42,"evidence_run_id":42,"media_input":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","evidence_input":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"publish_required":false}'
-env ROUTE_RESULT=success SECURITY_RESULT=skipped CI_PLAN="$skip_plan" \
-  QUALIFICATION_RESULT=skipped SCAN_RESULT=skipped GITHUB_EVENT_NAME=workflow_dispatch \
-  VALIDATE_ONLY=true "$MAESTRO_CI_VERDICT"
-env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN="$reuse_plan" \
-  QUALIFICATION_RESULT=success "$MAESTRO_CI_VERDICT"
-env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN="$evidence_plan" \
-  QUALIFICATION_RESULT=success "$MAESTRO_CI_VERDICT"
-env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN="$media_reuse_plan" \
-  QUALIFICATION_RESULT=success "$MAESTRO_CI_VERDICT"
-env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN="$media_plan" \
-  QUALIFICATION_RESULT=success "$MAESTRO_CI_VERDICT"
-# Event boundaries: branch qualification never needs signing; protected-main
-# qualification requires it, and all required scans must complete successfully.
-for event in pull_request merge_group push schedule workflow_dispatch; do
-  ref=refs/heads/main
-  signing=success
-  case $event in
-    pull_request) ref=refs/pull/1/merge; signing=skipped ;;
-    merge_group) ref=refs/heads/gh-readonly-queue/main/pr-1; signing=skipped ;;
-  esac
-  env ROUTE_RESULT=success CI_PLAN="$media_plan" QUALIFICATION_RESULT=success \
-    SECURITY_RESULT=success SIGNING_RESULT="$signing" GITHUB_EVENT_NAME="$event" GITHUB_REF="$ref" \
-    "$MAESTRO_CI_VERDICT"
-  if env ROUTE_RESULT=success CI_PLAN="$media_plan" QUALIFICATION_RESULT=success \
-    SECURITY_RESULT=failure SIGNING_RESULT="$signing" GITHUB_EVENT_NAME="$event" GITHUB_REF="$ref" \
-    "$MAESTRO_CI_VERDICT" >/dev/null 2>&1; then
-    echo 'CI verdict accepted a failed dependency scan.' >&2; exit 1
-  fi
-  if [[ $signing == success ]] && env ROUTE_RESULT=success CI_PLAN="$media_plan" QUALIFICATION_RESULT=success \
-    SECURITY_RESULT=success SIGNING_RESULT=skipped GITHUB_EVENT_NAME="$event" GITHUB_REF="$ref" \
-    "$MAESTRO_CI_VERDICT" >/dev/null 2>&1; then
-    echo 'Protected-main verdict accepted missing signing.' >&2; exit 1
-  fi
-done
+  classifier_env=(
+    EVENT_NAME=merge_group
+    MAESTRO_INSTALLER_POLICY="$test_root/modules/ci/graph/_source/installer-policy.json"
+    MAESTRO_SYSTEM_ROOT="$merge_fixture"
+  )
+  [[ $(env "${classifier_env[@]}" MERGE_BASE_SHA="$merge_base" MERGE_HEAD_SHA="$irrelevant_head" "$MAESTRO_CI_CLASSIFY") == false ]]
+  [[ $(env "${classifier_env[@]}" MERGE_BASE_SHA="$merge_base" MERGE_HEAD_SHA="$relevant_head" "$MAESTRO_CI_CLASSIFY") == true ]]
+  [[ $(env "${classifier_env[@]}" MERGE_BASE_SHA= MERGE_HEAD_SHA= "$MAESTRO_CI_CLASSIFY" 2>/dev/null) == true ]]
+  [[ $(env "${classifier_env[@]}" MERGE_BASE_SHA="$irrelevant_head" MERGE_HEAD_SHA="$divergent_head" "$MAESTRO_CI_CLASSIFY" 2>/dev/null) == true ]]
 
-# Every event requires a completed audit. Parallel qualification cannot turn a
-# failed, cancelled, missing or skipped audit into a successful required verdict.
-for event in pull_request merge_group push schedule workflow_dispatch; do
-  ref=refs/heads/main
-  signing=success
-  case $event in
-    pull_request) ref=refs/pull/1/merge; signing=skipped ;;
-    merge_group) ref=refs/heads/gh-readonly-queue/main/pr-1; signing=skipped ;;
-  esac
-  for audit_result in '' failure cancelled skipped; do
+  skip_plan='{"schema_version":3,"qualification":{"required":false,"mode":"skip","artifact_run_id":null,"media_run_id":null,"evidence_run_id":null,"media_input":null,"evidence_input":null},"publish_required":false}'
+  reuse_plan='{"schema_version":3,"qualification":{"required":true,"mode":"reuse","artifact_run_id":42,"media_run_id":41,"evidence_run_id":40,"media_input":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","evidence_input":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"publish_required":true}'
+  evidence_plan='{"schema_version":3,"qualification":{"required":true,"mode":"refresh-evidence","artifact_run_id":42,"media_run_id":41,"evidence_run_id":42,"media_input":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","evidence_input":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"publish_required":false}'
+  media_reuse_plan='{"schema_version":3,"qualification":{"required":true,"mode":"qualify-media-reuse-evidence","artifact_run_id":42,"media_run_id":42,"evidence_run_id":40,"media_input":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","evidence_input":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"publish_required":false}'
+  media_plan='{"schema_version":3,"qualification":{"required":true,"mode":"qualify-media","artifact_run_id":42,"media_run_id":42,"evidence_run_id":42,"media_input":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","evidence_input":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"publish_required":false}'
+  env ROUTE_RESULT=success SECURITY_RESULT=skipped CI_PLAN="$skip_plan" \
+    QUALIFICATION_RESULT=skipped SCAN_RESULT=skipped GITHUB_EVENT_NAME=workflow_dispatch \
+    VALIDATE_ONLY=true "$MAESTRO_CI_VERDICT"
+  env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN="$reuse_plan" \
+    QUALIFICATION_RESULT=success "$MAESTRO_CI_VERDICT"
+  env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN="$evidence_plan" \
+    QUALIFICATION_RESULT=success "$MAESTRO_CI_VERDICT"
+  env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN="$media_reuse_plan" \
+    QUALIFICATION_RESULT=success "$MAESTRO_CI_VERDICT"
+  env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN="$media_plan" \
+    QUALIFICATION_RESULT=success "$MAESTRO_CI_VERDICT"
+  # Event boundaries: branch qualification never needs signing; protected-main
+  # qualification requires it, and all required scans must complete successfully.
+  for event in pull_request merge_group push schedule workflow_dispatch; do
+    ref=refs/heads/main
+    signing=success
+    case $event in
+      pull_request) ref=refs/pull/1/merge; signing=skipped ;;
+      merge_group) ref=refs/heads/gh-readonly-queue/main/pr-1; signing=skipped ;;
+    esac
+    env ROUTE_RESULT=success CI_PLAN="$media_plan" QUALIFICATION_RESULT=success \
+      SECURITY_RESULT=success SIGNING_RESULT="$signing" GITHUB_EVENT_NAME="$event" GITHUB_REF="$ref" \
+      "$MAESTRO_CI_VERDICT"
     if env ROUTE_RESULT=success CI_PLAN="$media_plan" QUALIFICATION_RESULT=success \
-      SECURITY_RESULT=success SIGNING_RESULT="$signing" GITHUB_EVENT_NAME="$event" \
-      GITHUB_REF="$ref" AUDIT_RESULT="$audit_result" "$MAESTRO_CI_VERDICT" >/dev/null 2>&1; then
-      printf 'CI verdict accepted a missing or failed audit for %s.\n' "$event" >&2; exit 1
+      SECURITY_RESULT=failure SIGNING_RESULT="$signing" GITHUB_EVENT_NAME="$event" GITHUB_REF="$ref" \
+      "$MAESTRO_CI_VERDICT" >/dev/null 2>&1; then
+      echo 'CI verdict accepted a failed dependency scan.' >&2; exit 1
+    fi
+    if [[ $signing == success ]] && env ROUTE_RESULT=success CI_PLAN="$media_plan" QUALIFICATION_RESULT=success \
+      SECURITY_RESULT=success SIGNING_RESULT=skipped GITHUB_EVENT_NAME="$event" GITHUB_REF="$ref" \
+      "$MAESTRO_CI_VERDICT" >/dev/null 2>&1; then
+      echo 'Protected-main verdict accepted missing signing.' >&2; exit 1
     fi
   done
-done
 
-invalid_publish_plan='{"schema_version":3,"qualification":{"required":false,"mode":"skip","artifact_run_id":null,"media_run_id":null,"evidence_run_id":null,"media_input":null,"evidence_input":null},"publish_required":true}'
-if env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN="$invalid_publish_plan" \
-  QUALIFICATION_RESULT=skipped "$MAESTRO_CI_VERDICT" >/dev/null 2>&1; then
-  printf 'CI verdict accepted publication without an installer lifecycle.\n' >&2
-  exit 1
-fi
-invalid_media_input_plan='{"schema_version":3,"qualification":{"required":true,"mode":"reuse","artifact_run_id":42,"media_run_id":41,"evidence_run_id":40,"media_input":"not-a-digest","evidence_input":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"publish_required":false}'
-if env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN="$invalid_media_input_plan" \
-  QUALIFICATION_RESULT=skipped "$MAESTRO_CI_VERDICT" >/dev/null 2>&1; then
-  printf 'CI verdict accepted an invalid media input.\n' >&2
-  exit 1
-fi
-if env ROUTE_RESULT=failure CI_PLAN="$skip_plan" \
-  QUALIFICATION_RESULT=skipped "$MAESTRO_CI_VERDICT"; then
-  printf 'CI verdict accepted a failed repository audit.\n' >&2
-  exit 1
-fi
-unknown_mode_plan=$(jq -c '.qualification.mode = "future-mode"' <<<"$skip_plan")
-if env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN="$unknown_mode_plan" \
-  QUALIFICATION_RESULT=skipped "$MAESTRO_CI_VERDICT" >/dev/null 2>&1; then
-  printf 'CI verdict accepted an unknown qualification mode.\n' >&2
-  exit 1
-fi
-if env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN='{"schema_version":3' \
-  QUALIFICATION_RESULT=skipped "$MAESTRO_CI_VERDICT" >/dev/null 2>&1; then
-  printf 'CI verdict accepted malformed route JSON.\n' >&2
-  exit 1
-fi
+  # Every event requires a completed audit. Parallel qualification cannot turn a
+  # failed, cancelled, missing or skipped audit into a successful required verdict.
+  for event in pull_request merge_group push schedule workflow_dispatch; do
+    ref=refs/heads/main
+    signing=success
+    case $event in
+      pull_request) ref=refs/pull/1/merge; signing=skipped ;;
+      merge_group) ref=refs/heads/gh-readonly-queue/main/pr-1; signing=skipped ;;
+    esac
+    for audit_result in '' failure cancelled skipped; do
+      if env ROUTE_RESULT=success CI_PLAN="$media_plan" QUALIFICATION_RESULT=success \
+        SECURITY_RESULT=success SIGNING_RESULT="$signing" GITHUB_EVENT_NAME="$event" \
+        GITHUB_REF="$ref" AUDIT_RESULT="$audit_result" "$MAESTRO_CI_VERDICT" >/dev/null 2>&1; then
+        printf 'CI verdict accepted a missing or failed audit for %s.\n' "$event" >&2; exit 1
+      fi
+    done
+  done
 
-route_output="$temporary/route-output"
-env \
-  EVENT_NAME=workflow_dispatch \
-  GITHUB_EVENT_NAME=workflow_dispatch \
-  GITHUB_OUTPUT="$route_output" \
-  GITHUB_REF=refs/heads/main \
-  VALIDATE_ONLY=true \
-  "$MAESTRO_CI_ROUTE"
-routed_plan=$(sed -n 's/^plan=//p' "$route_output")
-jq -e '
-  .schema_version == 4 and
-  .retained_evidence == null and
-  (.qualification.required | not) and
-  .qualification.mode == "skip" and
-  (.publish_required | not)
-' <<<"$routed_plan" >/dev/null
+  invalid_publish_plan='{"schema_version":3,"qualification":{"required":false,"mode":"skip","artifact_run_id":null,"media_run_id":null,"evidence_run_id":null,"media_input":null,"evidence_input":null},"publish_required":true}'
+  if env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN="$invalid_publish_plan" \
+    QUALIFICATION_RESULT=skipped "$MAESTRO_CI_VERDICT" >/dev/null 2>&1; then
+    printf 'CI verdict accepted publication without an installer lifecycle.\n' >&2
+    exit 1
+  fi
+  invalid_media_input_plan='{"schema_version":3,"qualification":{"required":true,"mode":"reuse","artifact_run_id":42,"media_run_id":41,"evidence_run_id":40,"media_input":"not-a-digest","evidence_input":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"publish_required":false}'
+  if env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN="$invalid_media_input_plan" \
+    QUALIFICATION_RESULT=skipped "$MAESTRO_CI_VERDICT" >/dev/null 2>&1; then
+    printf 'CI verdict accepted an invalid media input.\n' >&2
+    exit 1
+  fi
+  if env ROUTE_RESULT=failure CI_PLAN="$skip_plan" \
+    QUALIFICATION_RESULT=skipped "$MAESTRO_CI_VERDICT"; then
+    printf 'CI verdict accepted a failed repository audit.\n' >&2
+    exit 1
+  fi
+  unknown_mode_plan=$(jq -c '.qualification.mode = "future-mode"' <<<"$skip_plan")
+  if env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN="$unknown_mode_plan" \
+    QUALIFICATION_RESULT=skipped "$MAESTRO_CI_VERDICT" >/dev/null 2>&1; then
+    printf 'CI verdict accepted an unknown qualification mode.\n' >&2
+    exit 1
+  fi
+  if env ROUTE_RESULT=success SECURITY_RESULT=success CI_PLAN='{"schema_version":3' \
+    QUALIFICATION_RESULT=skipped "$MAESTRO_CI_VERDICT" >/dev/null 2>&1; then
+    printf 'CI verdict accepted malformed route JSON.\n' >&2
+    exit 1
+  fi
 
-local_plan=$(
+  route_output="$temporary/route-output"
   env \
     EVENT_NAME=workflow_dispatch \
+    GITHUB_EVENT_NAME=workflow_dispatch \
+    GITHUB_OUTPUT="$route_output" \
+    GITHUB_REF=refs/heads/main \
     VALIDATE_ONLY=true \
     "$MAESTRO_CI_ROUTE"
-)
-jq -e '
-  .schema_version == 4 and
-  .retained_evidence == null and
-  (.qualification.required | not) and
-  .qualification.mode == "skip" and
-  (.publish_required | not)
-' <<<"$local_plan" >/dev/null
-[[ ! -e maestro-ci-route.json ]]
+  routed_plan=$(sed -n 's/^plan=//p' "$route_output")
+  jq -e '
+    .schema_version == 4 and
+    .retained_evidence == null and
+    (.qualification.required | not) and
+    .qualification.mode == "skip" and
+    (.publish_required | not)
+  ' <<<"$routed_plan" >/dev/null
+
+  local_plan=$(
+    env \
+      EVENT_NAME=workflow_dispatch \
+      VALIDATE_ONLY=true \
+      "$MAESTRO_CI_ROUTE"
+  )
+  jq -e '
+    .schema_version == 4 and
+    .retained_evidence == null and
+    (.qualification.required | not) and
+    .qualification.mode == "skip" and
+    (.publish_required | not)
+  ' <<<"$local_plan" >/dev/null
+  [[ ! -e maestro-ci-route.json ]]
+fi
 
 # The resolver distinguishes all four qualification routes and rejects
 # incomplete, expired, untrusted, mismatched, or corrupt cached evidence.
@@ -339,204 +353,210 @@ resolve_mode() {
   sed -n 's/^mode=//p' "$output"
 }
 
-reset_qualification_artifacts
-# The timeout fallback starts outside the expired supervisor's environment.
-# It must select a normal build without requiring that child's deadline.
-[[ $(unset CI_OPERATION_DEADLINE; MAESTRO_RESOLVE_BOUNDED=true ALLOW_REUSE=false resolve_mode "$baseline_graph") == qualify-media ]]
-[[ $(resolve_mode "$baseline_graph") == reuse ]]
-# Run 77 refreshed the inventory around media booted by 76. Only 77 still
-# holds an installer. Keep the executed origin even across another refresh.
-origin_sha=cccccccccccccccccccccccccccccccccccccccc
-origin_dir="$qualification_artifacts/76/maestro-qualification-state"
-mkdir -p "$origin_dir"
-origin_state="$origin_dir/maestro-qualification-state.json"
-state="$qualification_artifacts/77/maestro-qualification-state/maestro-qualification-state.json"
-jq --arg sha "$origin_sha" '.id = 76 | .head_sha = $sha' "$qualification_artifacts/77/metadata.json" \
-  >"$qualification_artifacts/76/metadata.json"
-jq --arg sha "$origin_sha" '
-  .source_commit = $sha | .media_source_commit = $sha | .artifact_source_commit = $sha |
-  .media_run_id = 76 | .artifact_run_id = 76 | .evidence_run_id = 76
-' "$state" >"$origin_state"
-jq --arg sha "$origin_sha" '.mode = "refresh-evidence" | .media_run_id = 76 | .media_source_commit = $sha' \
-  "$state" >"$state.tmp"
-mv "$state.tmp" "$state"
-cp "$state" "$qualification_artifacts/77/maestro-evidence/maestro-qualification-state.json"
-for assembly in 77 99; do
-  if [[ $assembly == 77 ]]; then
-    [[ $(resolve_mode "$baseline_graph") == reuse ]]
-  else
-    [[ $(resolve_mode '{"media":{"installer":"/nix/store/media-a"},"evidence":{"system":"/nix/store/system-b"}}') == refresh-evidence ]]
-  fi
-  grep -qx media_run_id=77 "$qualification_work/output"
-  jq -e --arg sha "$origin_sha" --argjson assembly "$assembly" '
-    .media_run_id == 76 and .media_source_commit == $sha and .artifact_run_id == $assembly
-  ' "$qualification_work/maestro-qualification-state.json" >/dev/null
-done
-# Release staging requires the original producer's ISO. Main must build
-# fresh media if it is gone, even when ordinary CI has a verified copy.
-[[ $(FAKE_QUALIFICATION_REF=refs/heads/main resolve_mode "$baseline_graph") == qualify-media-reuse-evidence ]]
-mkdir -p "$qualification_artifacts/76/maestro-installer"
-[[ $(FAKE_QUALIFICATION_REF=refs/heads/main resolve_mode "$baseline_graph") == reuse ]]
-touch "$qualification_artifacts/76/maestro-installer/.expired"
-[[ $(FAKE_QUALIFICATION_REF=refs/heads/main resolve_mode "$baseline_graph") == qualify-media-reuse-evidence ]]
-[[ $(FAKE_ORIGIN_TIMEOUT=true resolve_mode "$baseline_graph") == qualify-media ]]
-if FAKE_INVALID_ORIGIN=true resolve_mode "$baseline_graph"; then
-  echo 'Invalid boot origin attestation accepted.' >&2
-  exit 1
-fi
-jq '.mode = "refresh-evidence"' "$origin_state" >"$origin_state.tmp"
-mv "$origin_state.tmp" "$origin_state"
-[[ $(resolve_mode "$baseline_graph") == qualify-media-reuse-evidence ]]
-reset_qualification_artifacts
-[[ $(resolve_mode '{"media":{"installer":"/nix/store/media-a"},"evidence":{"system":"/nix/store/system-b"}}') == refresh-evidence ]]
-reset_qualification_artifacts
-# Once matching authenticated media is available, looking through older runs
-# for evidence must not exhaust discovery and discard that useful result.
-discovery_test_deadline=$(python3 -c 'import time; print(time.monotonic() + 10)')
-[[ $(CI_OPERATION_DEADLINE="$discovery_test_deadline" FAKE_SLOW_OLDER_RUN=true \
-  resolve_mode '{"media":{"installer":"/nix/store/media-a"},"evidence":{"system":"/nix/store/system-b"}}') == refresh-evidence ]]
-reset_qualification_artifacts
-[[ $(resolve_mode '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}') == qualify-media-reuse-evidence ]]
-reset_qualification_artifacts
-unrelated_graph='{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-b"}}'
-run_requests="$qualification_artifacts/run-requests"
-: >"$run_requests"
-[[ $(resolve_mode "$unrelated_graph") == qualify-media ]]
-# Check the discovery run and signed state, without rechecking the unrelated producers.
-[[ $(cat "$run_requests") == $'77\n77' ]]
-if FAKE_INVALID_SIGNATURE=true resolve_mode "$unrelated_graph"; then
-  echo 'Unrelated qualification inputs concealed an invalid signature.' >&2
-  exit 1
-fi
-
-# Either matching identity still requires the entire producer chain.
-mkdir -p "$qualification_artifacts/78"
-jq '.id = 78 | .head_branch = "untrusted"' "$qualification_artifacts/77/metadata.json" >"$qualification_artifacts/78/metadata.json"
-state="$qualification_artifacts/77/maestro-qualification-state/maestro-qualification-state.json"
-jq '.media_run_id = 78' "$state" >"$state.tmp"
-mv "$state.tmp" "$state"
-for partial in '{"media":{"installer":"/nix/store/media-a"},"evidence":{"system":"/nix/store/system-b"}}' \
-               '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}'; do
-  : >"$run_requests"
-  [[ $(resolve_mode "$partial") == qualify-media ]]
-  grep -qx 78 "$run_requests"
-done
-
-# Spend the shared deadline in the first lookup. Bypass only the outer
-# supervisor so its fresh-build fallback cannot mask a continued search.
-: >"$run_requests"
-discovery_test_deadline=$(python3 -c 'import time; print(time.monotonic() + 2)')
-[[ $(MAESTRO_RESOLVE_BOUNDED=true CI_OPERATION_DEADLINE="$discovery_test_deadline" \
-  FAKE_EXPIRE_DISCOVERY=true resolve_mode "$baseline_graph") == qualify-media ]]
-[[ $(cat "$run_requests") == 88 ]]
-
-# Route inspection binds its source to the actual checkout. These ordinary
-# source changes are deliberately ineligible for decision-only evidence reuse.
-git -C "$merge_fixture" switch -q --detach "$relevant_head"
-route_mode() {
-  local graph=$1 event=$2 head_repository=$3 force_build=${4:-false}
-  local output=$qualification_work/route-output
-  rm -f "$output" "$qualification_work/maestro-qualification-state.json"
-  (
-    cd "$qualification_work"
-    env -u ALLOW_REUSE \
-      MAESTRO_CI_PATH_PREFIX="$qualification_bin" \
-      MAESTRO_SYSTEM_ROOT="$merge_fixture" \
-      MAESTRO_INSTALLER_POLICY="$test_root/modules/ci/graph/_source/installer-policy.json" \
-      FAKE_QUALIFICATION_GRAPH="$graph" \
-      FAKE_QUALIFICATION_ARTIFACTS="$qualification_artifacts" \
-      GITHUB_OUTPUT="$output" \
-      GITHUB_REPOSITORY=example/maestro \
-      GITHUB_RUN_ID=99 \
-      GITHUB_SHA="$relevant_head" \
-      GITHUB_EVENT_NAME="$event" EVENT_NAME="$event" \
-      GITHUB_REF=refs/heads/main \
-      PR_HEAD_REPOSITORY="$head_repository" \
-      PR_BASE_SHA="$merge_base" PR_HEAD_SHA="$relevant_head" \
-      MERGE_BASE_SHA="$merge_base" MERGE_HEAD_SHA="$relevant_head" \
-      PUSH_BASE_SHA="$merge_base" PUSH_HEAD_SHA="$relevant_head" \
-      FORCE_BUILD="$force_build" \
-      "$MAESTRO_CI_ROUTE" >/dev/null || exit $?
-  ) || return $?
-  sed -n 's/^plan=//p' "$output" | jq -e '.schema_version == 4 and .retained_evidence == null' >/dev/null
-  sed -n 's/^plan=//p' "$output" | jq -er .qualification.mode
-}
-
-# Exercise the native event boundary as well as the resolver. A fork must not
-# gain artifact imports merely because a reusable protected-main packet exists.
-reset_qualification_artifacts
-[[ $(route_mode "$baseline_graph" pull_request attacker/fork) == qualify-media ]]
-for event in push merge_group workflow_dispatch; do
+if [[ $suite == resolver ]]; then
   reset_qualification_artifacts
-  [[ $(route_mode "$baseline_graph" "$event" '') == reuse ]]
-done
-[[ $(route_mode "$baseline_graph" pull_request example/maestro) == reuse ]]
-[[ $(route_mode "$baseline_graph" schedule '') == qualify-media ]]
-# Keep the expected schema rejection out of GitHub's live error annotations,
-# while proving this failed for the intended event-boundary reason.
-unknown_event_log="$temporary/unknown-event.log"
-if route_mode "$baseline_graph" unknown-event '' 2>"$unknown_event_log"; then
-  cat "$unknown_event_log" >&2
-  echo 'CI routing accepted an unknown producer event.' >&2
-  exit 1
+  # The timeout fallback starts outside the expired supervisor's environment.
+  # It must select a normal build without requiring that child's deadline.
+  [[ $(unset CI_OPERATION_DEADLINE; MAESTRO_RESOLVE_BOUNDED=true ALLOW_REUSE=false resolve_mode "$baseline_graph") == qualify-media ]]
+  [[ $(resolve_mode "$baseline_graph") == reuse ]]
+  # Run 77 refreshed the inventory around media booted by 76. Only 77 still
+  # holds an installer. Keep the executed origin even across another refresh.
+  origin_sha=cccccccccccccccccccccccccccccccccccccccc
+  origin_dir="$qualification_artifacts/76/maestro-qualification-state"
+  mkdir -p "$origin_dir"
+  origin_state="$origin_dir/maestro-qualification-state.json"
+  state="$qualification_artifacts/77/maestro-qualification-state/maestro-qualification-state.json"
+  jq --arg sha "$origin_sha" '.id = 76 | .head_sha = $sha' "$qualification_artifacts/77/metadata.json" \
+    >"$qualification_artifacts/76/metadata.json"
+  jq --arg sha "$origin_sha" '
+    .source_commit = $sha | .media_source_commit = $sha | .artifact_source_commit = $sha |
+    .media_run_id = 76 | .artifact_run_id = 76 | .evidence_run_id = 76
+  ' "$state" >"$origin_state"
+  jq --arg sha "$origin_sha" '.mode = "refresh-evidence" | .media_run_id = 76 | .media_source_commit = $sha' \
+    "$state" >"$state.tmp"
+  mv "$state.tmp" "$state"
+  cp "$state" "$qualification_artifacts/77/maestro-evidence/maestro-qualification-state.json"
+  for assembly in 77 99; do
+    if [[ $assembly == 77 ]]; then
+      [[ $(resolve_mode "$baseline_graph") == reuse ]]
+    else
+      [[ $(resolve_mode '{"media":{"installer":"/nix/store/media-a"},"evidence":{"system":"/nix/store/system-b"}}') == refresh-evidence ]]
+    fi
+    grep -qx media_run_id=77 "$qualification_work/output"
+    jq -e --arg sha "$origin_sha" --argjson assembly "$assembly" '
+      .media_run_id == 76 and .media_source_commit == $sha and .artifact_run_id == $assembly
+    ' "$qualification_work/maestro-qualification-state.json" >/dev/null
+  done
+  # Release staging requires the original producer's ISO. Main must build
+  # fresh media if it is gone, even when ordinary CI has a verified copy.
+  [[ $(FAKE_QUALIFICATION_REF=refs/heads/main resolve_mode "$baseline_graph") == qualify-media-reuse-evidence ]]
+  mkdir -p "$qualification_artifacts/76/maestro-installer"
+  [[ $(FAKE_QUALIFICATION_REF=refs/heads/main resolve_mode "$baseline_graph") == reuse ]]
+  touch "$qualification_artifacts/76/maestro-installer/.expired"
+  [[ $(FAKE_QUALIFICATION_REF=refs/heads/main resolve_mode "$baseline_graph") == qualify-media-reuse-evidence ]]
+  [[ $(FAKE_ORIGIN_TIMEOUT=true resolve_mode "$baseline_graph") == qualify-media ]]
+  if FAKE_INVALID_ORIGIN=true resolve_mode "$baseline_graph"; then
+    echo 'Invalid boot origin attestation accepted.' >&2
+    exit 1
+  fi
+  jq '.mode = "refresh-evidence"' "$origin_state" >"$origin_state.tmp"
+  mv "$origin_state.tmp" "$origin_state"
+  [[ $(resolve_mode "$baseline_graph") == qualify-media-reuse-evidence ]]
+  reset_qualification_artifacts
+  [[ $(resolve_mode '{"media":{"installer":"/nix/store/media-a"},"evidence":{"system":"/nix/store/system-b"}}') == refresh-evidence ]]
+  reset_qualification_artifacts
+  # Once matching authenticated media is available, looking through older runs
+  # for evidence must not exhaust discovery and discard that useful result.
+  discovery_test_deadline=$(python3 -c 'import time; print(time.monotonic() + 10)')
+  [[ $(CI_OPERATION_DEADLINE="$discovery_test_deadline" FAKE_SLOW_OLDER_RUN=true \
+    resolve_mode '{"media":{"installer":"/nix/store/media-a"},"evidence":{"system":"/nix/store/system-b"}}') == refresh-evidence ]]
+  reset_qualification_artifacts
+  [[ $(resolve_mode '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}') == qualify-media-reuse-evidence ]]
+  reset_qualification_artifacts
+  unrelated_graph='{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-b"}}'
+  run_requests="$qualification_artifacts/run-requests"
+  : >"$run_requests"
+  [[ $(resolve_mode "$unrelated_graph") == qualify-media ]]
+  # Check the discovery run and signed state, without rechecking the unrelated producers.
+  [[ $(cat "$run_requests") == $'77\n77' ]]
+  if FAKE_INVALID_SIGNATURE=true resolve_mode "$unrelated_graph"; then
+    echo 'Unrelated qualification inputs concealed an invalid signature.' >&2
+    exit 1
+  fi
+
+  # Either matching identity still requires the entire producer chain.
+  mkdir -p "$qualification_artifacts/78"
+  jq '.id = 78 | .head_branch = "untrusted"' "$qualification_artifacts/77/metadata.json" >"$qualification_artifacts/78/metadata.json"
+  state="$qualification_artifacts/77/maestro-qualification-state/maestro-qualification-state.json"
+  jq '.media_run_id = 78' "$state" >"$state.tmp"
+  mv "$state.tmp" "$state"
+  for partial in '{"media":{"installer":"/nix/store/media-a"},"evidence":{"system":"/nix/store/system-b"}}' \
+                 '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}'; do
+    : >"$run_requests"
+    [[ $(resolve_mode "$partial") == qualify-media ]]
+    grep -qx 78 "$run_requests"
+  done
+
+  # Spend the shared deadline in the first lookup. Bypass only the outer
+  # supervisor so its fresh-build fallback cannot mask a continued search.
+  : >"$run_requests"
+  discovery_test_deadline=$(python3 -c 'import time; print(time.monotonic() + 2)')
+  [[ $(MAESTRO_RESOLVE_BOUNDED=true CI_OPERATION_DEADLINE="$discovery_test_deadline" \
+    FAKE_EXPIRE_DISCOVERY=true resolve_mode "$baseline_graph") == qualify-media ]]
+  [[ $(cat "$run_requests") == 88 ]]
+  exit 0
 fi
-if ! grep -Fq "'unknown-event' is not one of" "$unknown_event_log"; then
-  cat "$unknown_event_log" >&2
-  echo 'Unknown-event fixture failed without the expected schema rejection.' >&2
-  exit 1
-fi
-printf 'Unsupported producer event rejected as expected.\n'
-[[ $(route_mode "$baseline_graph" pull_request '') == qualify-media ]]
-[[ $(route_mode "$baseline_graph" merge_group '' true) == qualify-media ]]
-[[ $(route_mode "$baseline_graph" workflow_dispatch '' true) == qualify-media ]]
 
-# The same merge event refreshes evidence without a boot when media is exact,
-# but changed media still needs qualification. These are literal input/outcome
-# fixtures, using the packaged router, resolver, trust and inventory checks.
-[[ $(route_mode '{"media":{"installer":"/nix/store/media-a"},"evidence":{"system":"/nix/store/system-b"}}' merge_group '') == refresh-evidence ]]
-[[ $(route_mode '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}' merge_group '') == qualify-media-reuse-evidence ]]
-reset_qualification_artifacts
-rm -rf -- "$qualification_artifacts/77/maestro-installer"
-[[ $(route_mode "$baseline_graph" merge_group '') == qualify-media-reuse-evidence ]]
-reset_qualification_artifacts
-touch "$qualification_artifacts/77/maestro-installer/.expired"
-[[ $(route_mode "$baseline_graph" merge_group '') == qualify-media-reuse-evidence ]]
-reset_qualification_artifacts
-printf 'corrupt\n' >>"$qualification_artifacts/77/maestro-evidence/maestro-system.spdx.json"
-if route_mode "$baseline_graph" merge_group ''; then
-  echo 'Merge-group routing accepted corrupt qualification evidence.' >&2
-  exit 1
-fi
+if [[ $suite == routing ]]; then
+  # Route inspection binds its source to the actual checkout. These ordinary
+  # source changes are deliberately ineligible for decision-only evidence reuse.
+  git -C "$merge_fixture" switch -q --detach "$relevant_head"
+  route_mode() {
+    local graph=$1 event=$2 head_repository=$3 force_build=${4:-false}
+    local output=$qualification_work/route-output
+    rm -f "$output" "$qualification_work/maestro-qualification-state.json"
+    (
+      cd "$qualification_work"
+      env -u ALLOW_REUSE \
+        MAESTRO_CI_PATH_PREFIX="$qualification_bin" \
+        MAESTRO_SYSTEM_ROOT="$merge_fixture" \
+        MAESTRO_INSTALLER_POLICY="$test_root/modules/ci/graph/_source/installer-policy.json" \
+        FAKE_QUALIFICATION_GRAPH="$graph" \
+        FAKE_QUALIFICATION_ARTIFACTS="$qualification_artifacts" \
+        GITHUB_OUTPUT="$output" \
+        GITHUB_REPOSITORY=example/maestro \
+        GITHUB_RUN_ID=99 \
+        GITHUB_SHA="$relevant_head" \
+        GITHUB_EVENT_NAME="$event" EVENT_NAME="$event" \
+        GITHUB_REF=refs/heads/main \
+        PR_HEAD_REPOSITORY="$head_repository" \
+        PR_BASE_SHA="$merge_base" PR_HEAD_SHA="$relevant_head" \
+        MERGE_BASE_SHA="$merge_base" MERGE_HEAD_SHA="$relevant_head" \
+        PUSH_BASE_SHA="$merge_base" PUSH_HEAD_SHA="$relevant_head" \
+        FORCE_BUILD="$force_build" \
+        "$MAESTRO_CI_ROUTE" >/dev/null || exit $?
+    ) || return $?
+    sed -n 's/^plan=//p' "$output" | jq -e '.schema_version == 4 and .retained_evidence == null' >/dev/null
+    sed -n 's/^plan=//p' "$output" | jq -er .qualification.mode
+  }
 
-reset_qualification_artifacts
-rm -rf -- "$qualification_artifacts/77/maestro-evidence"
-[[ $(resolve_mode '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}') == qualify-media ]]
+  # Exercise the native event boundary as well as the resolver. A fork must not
+  # gain artifact imports merely because a reusable protected-main packet exists.
+  reset_qualification_artifacts
+  [[ $(route_mode "$baseline_graph" pull_request attacker/fork) == qualify-media ]]
+  for event in push merge_group workflow_dispatch; do
+    reset_qualification_artifacts
+    [[ $(route_mode "$baseline_graph" "$event" '') == reuse ]]
+  done
+  [[ $(route_mode "$baseline_graph" pull_request example/maestro) == reuse ]]
+  [[ $(route_mode "$baseline_graph" schedule '') == qualify-media ]]
+  # Keep the expected schema rejection out of GitHub's live error annotations,
+  # while proving this failed for the intended event-boundary reason.
+  unknown_event_log="$temporary/unknown-event.log"
+  if route_mode "$baseline_graph" unknown-event '' 2>"$unknown_event_log"; then
+    cat "$unknown_event_log" >&2
+    echo 'CI routing accepted an unknown producer event.' >&2
+    exit 1
+  fi
+  if ! grep -Fq "'unknown-event' is not one of" "$unknown_event_log"; then
+    cat "$unknown_event_log" >&2
+    echo 'Unknown-event fixture failed without the expected schema rejection.' >&2
+    exit 1
+  fi
+  printf 'Unsupported producer event rejected as expected.\n'
+  [[ $(route_mode "$baseline_graph" pull_request '') == qualify-media ]]
+  [[ $(route_mode "$baseline_graph" merge_group '' true) == qualify-media ]]
+  [[ $(route_mode "$baseline_graph" workflow_dispatch '' true) == qualify-media ]]
 
-reset_qualification_artifacts
-touch "$qualification_artifacts/77/maestro-evidence/.expired"
-[[ $(resolve_mode '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}') == qualify-media ]]
+  # The same merge event refreshes evidence without a boot when media is exact,
+  # but changed media still needs qualification. These are literal input/outcome
+  # fixtures, using the packaged router, resolver, trust and inventory checks.
+  [[ $(route_mode '{"media":{"installer":"/nix/store/media-a"},"evidence":{"system":"/nix/store/system-b"}}' merge_group '') == refresh-evidence ]]
+  [[ $(route_mode '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}' merge_group '') == qualify-media-reuse-evidence ]]
+  reset_qualification_artifacts
+  rm -rf -- "$qualification_artifacts/77/maestro-installer"
+  [[ $(route_mode "$baseline_graph" merge_group '') == qualify-media-reuse-evidence ]]
+  reset_qualification_artifacts
+  touch "$qualification_artifacts/77/maestro-installer/.expired"
+  [[ $(route_mode "$baseline_graph" merge_group '') == qualify-media-reuse-evidence ]]
+  reset_qualification_artifacts
+  printf 'corrupt\n' >>"$qualification_artifacts/77/maestro-evidence/maestro-system.spdx.json"
+  if route_mode "$baseline_graph" merge_group ''; then
+    echo 'Merge-group routing accepted corrupt qualification evidence.' >&2
+    exit 1
+  fi
 
-reset_qualification_artifacts
-printf '%s\n' '{"event":"pull_request","head_repository":"attacker/fork"}' \
-  >"$qualification_artifacts/77/metadata.json"
-[[ $(resolve_mode "$baseline_graph") == qualify-media ]]
+  reset_qualification_artifacts
+  rm -rf -- "$qualification_artifacts/77/maestro-evidence"
+  [[ $(resolve_mode '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}') == qualify-media ]]
 
-reset_qualification_artifacts
-jq '.evidence_input = "state-mismatch"' \
-  "$qualification_artifacts/77/maestro-evidence/maestro-qualification-state.json" \
-  >"$qualification_work/mismatched-state.json"
-mv "$qualification_work/mismatched-state.json" \
-  "$qualification_artifacts/77/maestro-evidence/maestro-qualification-state.json"
-if resolve_mode '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}'; then
-  echo 'Invalid authenticated cached evidence became a cache miss.' >&2
-  exit 1
-fi
+  reset_qualification_artifacts
+  touch "$qualification_artifacts/77/maestro-evidence/.expired"
+  [[ $(resolve_mode '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}') == qualify-media ]]
 
-reset_qualification_artifacts
-printf 'corrupt\n' >>"$qualification_artifacts/77/maestro-evidence/maestro-system.spdx.json"
-if resolve_mode '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}'; then
-  echo 'Invalid authenticated cached evidence became a cache miss.' >&2
-  exit 1
+  reset_qualification_artifacts
+  printf '%s\n' '{"event":"pull_request","head_repository":"attacker/fork"}' \
+    >"$qualification_artifacts/77/metadata.json"
+  [[ $(resolve_mode "$baseline_graph") == qualify-media ]]
+
+  reset_qualification_artifacts
+  jq '.evidence_input = "state-mismatch"' \
+    "$qualification_artifacts/77/maestro-evidence/maestro-qualification-state.json" \
+    >"$qualification_work/mismatched-state.json"
+  mv "$qualification_work/mismatched-state.json" \
+    "$qualification_artifacts/77/maestro-evidence/maestro-qualification-state.json"
+  if resolve_mode '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}'; then
+    echo 'Invalid authenticated cached evidence became a cache miss.' >&2
+    exit 1
+  fi
+
+  reset_qualification_artifacts
+  printf 'corrupt\n' >>"$qualification_artifacts/77/maestro-evidence/maestro-system.spdx.json"
+  if resolve_mode '{"media":{"installer":"/nix/store/media-b"},"evidence":{"system":"/nix/store/system-a"}}'; then
+    echo 'Invalid authenticated cached evidence became a cache miss.' >&2
+    exit 1
+  fi
+  exit 0
 fi
 
 read -r version bump < <(printf '%s\n' 'fix: correction' | "$MAESTRO_CI_RELEASE_VERSION" 2.0.0 auto)

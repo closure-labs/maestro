@@ -78,7 +78,7 @@
         export MAESTRO_TEST_MEASUREMENT_SOURCE=${../checks/_source/measure-phase.sh}
         export MAESTRO_ASSEMBLY_SOURCE=${../inventory/_source/assets.sh}
         export MAESTRO_TEST_SCANNER_SOURCE=${../security/_source/security-scan.sh}
-        python3 -m unittest discover -s "$source/_tests" -p 'test_*.py'
+        python3 ${./_tests/run-fixtures.py} "$source/_tests"
         ${lib.getExe config.packages.maestro-ci-job-transfer} --help >/dev/null
         touch "$out"
       '';

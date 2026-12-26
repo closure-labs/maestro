@@ -89,6 +89,12 @@ in {
     };
     aspectIncludes = {maestro = ["platform" "xcp-ng" "xo" "operator"];};
   };
+  # Read both cache targets in a single evaluation of the pinned checkout.
+  # Neither output becomes a runtime dependency of the builder.
+  flake.lib.ciApplianceAdmission.${system} = {
+    determinate = inputs.self.nixosConfigurations.maestro.config.nix.package.upstream.outPath;
+    xo = inputs.self.packages.${system}.xen-orchestra-ce.outPath;
+  };
   flake.lib.ciInstallerQualification.${system} = inputs.self.packages.${system}.distribution-inventory.qualification;
   flake.lib.ciPlans.${system} = assert builtins.all validPlan (builtins.attrValues definitions);
     builtins.mapAttrs (_: mkPlan) definitions;
