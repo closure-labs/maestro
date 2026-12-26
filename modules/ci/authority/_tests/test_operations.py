@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+import process_cleanup
 
 ROOT = Path(__file__).resolve().parents[4]
 CORE = ROOT / 'ci/decisions' if (ROOT / 'ci').is_dir() else ROOT / 'modules/ci/authority/_source/decisions'
@@ -19,22 +20,7 @@ import operations
 
 class Budgets(unittest.TestCase):
     def assert_stopped(self, pidfile, started):
-        # The supervisor waits for the direct child. A descendant can close
-        # its pipes before the kernel exposes its final state in /proc.
-        pid = int(pidfile.read_text())
-        status = Path(f'/proc/{pid}/stat')
-        deadline = min(started + 2, time.monotonic() + .5)
-        while True:
-            try:
-                state = status.read_text().rpartition(')')[2].split()[0]
-            except (FileNotFoundError, ProcessLookupError):
-                break
-            if state == 'Z':
-                break
-            if time.monotonic() >= deadline:
-                self.fail(f'descendant {pid} survived timeout in state {state}')
-            time.sleep(.01)
-        self.assertLess(time.monotonic() - started, 2)
+        process_cleanup.assert_stopped({int(pidfile.read_text()): None}, started + 2)
 
     def test_nested_deadlines_propagate_remaining_time(self):
         with operations.budget(.4):

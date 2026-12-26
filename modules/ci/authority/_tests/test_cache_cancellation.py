@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+import process_cleanup
 
 ROOT = Path(__file__).resolve().parents[4]
 CORE = ROOT / 'modules/ci/authority/_source/decisions'
@@ -57,21 +58,7 @@ class CacheCancellation(unittest.TestCase):
                 child.send_signal(signal.SIGTERM)
                 child.communicate(timeout=3)
                 self.assertEqual(child.returncode, 143)
-                observation_deadline = time.monotonic() + .5
-                while True:
-                    surviving = []
-                    for pid in identities:
-                        try:
-                            state = Path(f'/proc/{pid}/stat').read_text().rpartition(')')[2].split()[0]
-                        except OSError:
-                            state = None
-                        if state not in (None, 'Z'):
-                            surviving.append(pid)
-                    if not surviving or time.monotonic() >= observation_deadline:
-                        break
-                    time.sleep(.01)
-                self.assertEqual(surviving, [], 'metadata transports survived SIGTERM cleanup')
-                self.assertLess(time.monotonic() - started, 2)
+                process_cleanup.assert_stopped(identities, started + 2)
             finally:
                 if child.poll() is None:
                     os.killpg(child.pid, signal.SIGKILL)
