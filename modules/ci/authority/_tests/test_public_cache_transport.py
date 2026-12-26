@@ -17,6 +17,7 @@ import time
 import tomllib
 import unittest
 from unittest.mock import patch
+import process_cleanup
 
 ROOT = Path(__file__).resolve().parents[4]
 CORE = ROOT / 'modules/ci/authority/_source/decisions'
@@ -427,12 +428,11 @@ class PublicTransport(unittest.TestCase):
                     time.sleep(.01)
                 self.assertEqual(len(list(pids.iterdir())), 4)
                 identities = {int(p.name): operations.process_identity(int(p.name)) for p in pids.iterdir()}
+                started = time.monotonic()
                 child.send_signal(signal.SIGTERM)
                 child.communicate(timeout=3)
                 self.assertEqual(child.returncode, 143)
-                for pid in identities:
-                    status = Path(f'/proc/{pid}/stat')
-                    self.assertTrue(not status.exists() or status.read_text().rpartition(')')[2].split()[0] == 'Z')
+                process_cleanup.assert_stopped(identities, started + 3)
             finally:
                 if child.poll() is None:
                     os.killpg(child.pid, signal.SIGKILL)

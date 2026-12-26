@@ -56,6 +56,7 @@ in
       storage = {...}: {
         virtualisation.memorySize = 512;
         environment.systemPackages = [pkgs.netcat-openbsd pkgs.iproute2 pkgs.iputils];
+        environment.etc."maestro-denied-clients.sh".source = ./denied-clients.sh;
         services.nfs.server.enable = true;
         services.nfs.server.exports = "/srv/fixture *(rw,sync,no_subtree_check,no_root_squash,insecure)";
         services.samba = {
@@ -110,9 +111,10 @@ in
       maestro.succeed("/run/current-system/specialisation/hardened/bin/switch-to-configuration test")
       for port in (22, 80, 443):
           storage.succeed(f"nc -4 -z -w 3 maestro {port}")
-          storage.fail(f"nc -4 -z -w 2 -s 172.18.0.2 172.18.0.1 {port}")
           storage.succeed(f"nc -6 -z -w 3 -s fd42:99::2 fd42:99::1 {port}")
-          storage.fail(f"nc -6 -z -w 2 -s fd42:99::3 fd42:99::1 {port}")
+      # Both source addresses reached all ports before hardening. Overlap
+      # only the independent denials after checking the allowed clients.
+      storage.succeed("bash /etc/maestro-denied-clients.sh")
       maestro.succeed("test $(systemctl show xo-server -p User --value) = xo")
       maestro.succeed("test $(stat -c %a /run/redis-xo/redis.sock) = 770")
       maestro.fail("ss -H -lnt | grep -E ':(6379|23|5900|5353) '")

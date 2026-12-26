@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+import process_cleanup
 
 ROOT = Path(__file__).resolve().parents[4]
 CORE = ROOT / 'ci/decisions' if (ROOT / 'ci').is_dir() else ROOT / 'modules/ci/authority/_source/decisions'
@@ -18,6 +19,9 @@ import operations
 
 
 class Budgets(unittest.TestCase):
+    def assert_stopped(self, pidfile, started):
+        process_cleanup.assert_stopped({int(pidfile.read_text()): None}, started + 2)
+
     def test_nested_deadlines_propagate_remaining_time(self):
         with operations.budget(.4):
             first = operations.remaining(30)
@@ -44,14 +48,7 @@ time.sleep(30)
                 with self.assertRaises(subprocess.TimeoutExpired):
                     operations.run([sys.executable, '-c', script, str(pidfile)], timeout=.2,
                                    capture_output=True)
-            self.assertLess(time.monotonic() - started, 2)
-            pid = int(pidfile.read_text())
-            state = Path(f'/proc/{pid}/stat')
-            try:
-                observed = state.read_text().split()[2]
-            except OSError:
-                observed = None
-            self.assertIn(observed, (None, 'Z'), 'descendant survived timeout')
+            self.assert_stopped(pidfile, started)
 
     def test_nested_supervisor_cleans_detached_term_ignoring_transport(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -61,15 +58,11 @@ time.sleep(30)
             helper = ('import sys; sys.path.insert(0,' + repr(str(CORE)) + '); import operations; '
                       + 'operations.run([sys.executable,"-c",' + repr(transport)
                       + '],timeout=30,capture_output=True)')
+            started = time.monotonic()
             with patch.object(operations, 'KILL_GRACE', .05):
                 with self.assertRaises(subprocess.TimeoutExpired):
                     operations.run([sys.executable, '-c', helper], timeout=.2, capture_output=True)
-            time.sleep(.03)  # Allow delivery of the final SIGKILL before observing /proc.
-            try:
-                state = Path('/proc/' + pidfile.read_text() + '/stat').read_text().rpartition(')')[2].split()[0]
-            except OSError:
-                state = None
-            self.assertIn(state, (None, 'Z'), 'nested transport survived outer cleanup')
+            self.assert_stopped(pidfile, started)
 
     def test_required_import_budget_does_not_inherit_exhausted_optional_time(self):
         with operations.budget(.001):

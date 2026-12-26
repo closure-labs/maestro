@@ -5,9 +5,11 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
 temporary=$(mktemp -d)
 trap 'rm -rf -- "$temporary"' EXIT
 
-for row in '2 7168 1 2' '4 16384 2 2' '8 16384 2 2' '8 32768 4 2' '8 8192 1 3' '1 1024 1 1'; do
-  read -r cpus memory jobs cores <<<"$row"
-  result=$(bash "$root/.github/actions/setup-nix/resources.sh" "$cpus" "$memory")
+for row in '2 7168 1 2' '4 16384 2 2' '8 16384 2 2' '8 32768 4 2' '8 8192 1 3' '1 1024 1 1' \
+  '4 15982 1 3 qualification' '4 15982 1 3 publication' '4 15982 1 3' \
+  '4 15982 2 2 audit' '4 15872 2 2 audit' '4 15871 1 3 audit' '2 15982 1 2 audit'; do
+  read -r cpus memory jobs cores job <<<"$row"
+  result=$(GITHUB_JOB="$job" bash "$root/.github/actions/setup-nix/resources.sh" "$cpus" "$memory")
   [[ $result == "max-jobs = $jobs"$'\n'"cores = $cores" ]]
   ((jobs * cores <= cpus))
 done
@@ -87,7 +89,7 @@ result=$(GITHUB_ACTIONS=false bash "$temporary/nix" --version)
 if GITHUB_ACTIONS=true MAESTRO_CI_NIX_BIN='' bash "$temporary/nix"; then exit 1; fi
 if GITHUB_ACTIONS=true MAESTRO_CI_NIX_BIN="$temporary/missing" bash "$temporary/nix"; then exit 1; fi
 if GITHUB_ACTIONS=true MAESTRO_CI_NIX_BIN=relative bash "$temporary/nix"; then exit 1; fi
-# Only the verifier's two pinned inputs may be copied in one public request.
+# Only the verifier's two pinned inputs may be copied from the public cache.
 prefetch="$root/.github/actions/setup-nix/verification-sources.sh"
 printf '#!%s\n' "$BASH" >"$temporary/bin/nix-store"
 cat >>"$temporary/bin/nix-store" <<'STUB'
@@ -95,8 +97,51 @@ set -eu
 [[ $# == 5 && $1 == --print-fixed-path && $2 == --recursive && $3 == sha256 && $5 == source ]]
 printf '/nix/store/%.32s-source\n' "$(printf '%s' "$4" | sha256sum)"
 STUB
-result=$(bash "$prefetch" "$temporary/bin/nix" "$root/flake.lock")
-grep -Ex 'selected-runtime <copy> <--from> <https://cache.nixos.org/>( </nix/store/[0-9a-f]{32}-source>){2}' <<<"$result"
+printf '#!%s\n' "$BASH" >"$temporary/bin/nix"
+cat >>"$temporary/bin/nix" <<'STUB'
+set -eu
+[[ $# == 4 && "$1 $2 $3" == 'copy --from https://cache.nixos.org/' && $4 =~ ^/nix/store/[0-9a-f]{32}-source$ ]]
+mkdir "$requests/${4##*/}"
+# The real lock may converge on a single source at the next pin update.
+[[ ${expected_requests:-} != auto ]] || exit 0
+# Neither request can complete before the other one starts.
+for ((i=0; i<200; i++)); do
+  seen=("$requests"/*-source)
+  (( ${#seen[@]} == ${expected_requests:-2} )) && break
+  sleep 0.02
+done
+(( ${#seen[@]} == ${expected_requests:-2} ))
+[[ $4 != "${reject:-}" ]] || exit 1
+touch "$requests/${4##*/}/done"
+STUB
+export requests
+requests=$(mktemp -d "$temporary/requests.XXXXXX")
+expected_requests=auto bash "$prefetch" "$temporary/bin/nix" "$root/flake.lock"
+cat >"$temporary/test.lock" <<'JSON'
+{"root":"root","nodes":{
+  "root":{"inputs":{"nixpkgs":"one","devenv":"dev"}},
+  "dev":{"inputs":{"nixpkgs":"dev-pkgs"}},
+  "dev-pkgs":{"inputs":{"nixpkgs-src":"two"}},
+  "one":{"locked":{"narHash":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}},
+  "two":{"locked":{"narHash":"sha256-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA="}}
+}}
+JSON
+requests=$(mktemp -d "$temporary/requests.XXXXXX")
+result=$(bash "$prefetch" "$temporary/bin/nix" "$temporary/test.lock")
+grep -qx 'Verification sources ready' <<<"$result"
+completed=("$requests"/*-source/done)
+[[ ${#completed[@]} == 2 ]]
+for path in "${completed[@]}"; do
+  requests=$(mktemp -d "$temporary/requests.XXXXXX")
+  if reject="/nix/store/$(basename "$(dirname "$path")")" bash "$prefetch" "$temporary/bin/nix" "$temporary/test.lock"; then exit 1; fi
+  finished=("$requests"/*-source/done)
+  [[ ${#finished[@]} == 1 && -f ${finished[0]} ]]
+done
+requests=$(mktemp -d "$temporary/requests.XXXXXX")
+jq '.nodes.two = .nodes.one' "$temporary/test.lock" >"$temporary/shared.lock"
+expected_requests=1 bash "$prefetch" "$temporary/bin/nix" "$temporary/shared.lock"
+requests=$(mktemp -d "$temporary/requests.XXXXXX")
 jq '.nodes[.nodes[.root].inputs.nixpkgs].locked.narHash = "--no-check-sigs"' "$root/flake.lock" >"$temporary/broken.lock"
 if bash "$prefetch" "$temporary/bin/nix" "$temporary/broken.lock"; then exit 1; fi
+[[ -z $(ls -A "$requests") ]]
 echo 'Hosted resource budgets, public cache precedence and Nix runtime selection fixtures passed'

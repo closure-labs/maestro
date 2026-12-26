@@ -42,6 +42,8 @@
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-scheduled-official.py
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-health.py LargeReports
           PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-refresh-workflow.py
+        '';
+        nativePrepare = pkgs.writeText "security-native-prepare" ''
           MAESTRO_TEST_NATIVE_CHECK=${lib.getExe packages.maestro-ci-security-native-check} \
             PYTHONDONTWRITEBYTECODE=1 python3 ./modules/ci/security/_tests/native-prepare.py
         '';
@@ -66,6 +68,8 @@
           MAESTRO_TEST_PUBLISH_COMMAND=${lib.getExe packages.maestro-ci-publish} \
             MAESTRO_TEST_INSPECT_COMMAND=${lib.getExe packages.maestro-ci-publication-inspect} \
             PYTHONDONTWRITEBYTECODE=1 python3 modules/ci/authority/_tests/test_readonly_preflight.py
+        '';
+        operations = pkgs.writeText "security-operations" ''
           PYTHONDONTWRITEBYTECODE=1 python3 modules/ci/authority/_tests/test_cache_cancellation.py
           PYTHONDONTWRITEBYTECODE=1 python3 modules/ci/authority/_tests/test_cache_recovery.py
           PYTHONDONTWRITEBYTECODE=1 python3 modules/ci/authority/_tests/test_scheduling.py
@@ -94,8 +98,10 @@
           name = "security-fixtures";
           command = ''
             bash ./modules/ci/security/_tests/group-contract.sh
+            # Start the longest groups first. Shorter independent suites fill
+            # free workers even when the derivation only gets two cores.
             bash ./modules/ci/security/_tests/run-groups.sh \
-              ${preparation} ${contracts} ${preflight}
+              ${preflight} ${contracts} ${nativePrepare} ${preparation} ${operations}
           '';
           nativeBuildInputs = fixtureInputs ++ [pkgs.openssh pkgs.python3 pkgs.gitleaks pkgs.yq-go];
         };

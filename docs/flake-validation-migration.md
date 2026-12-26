@@ -15,13 +15,20 @@ there is no second automatic ordinary-flake workflow.
 
 ## Timing the fixtures
 
-Within the single `security-fixtures` derivation, preparation, contract and
-preflight tests run in separate writable source trees, homes and temporary
-directories. The runner uses at most three workers and respects
+Within the single `security-fixtures` derivation, read-only preflight,
+contracts, native preparation, other preparation and operations run in
+separate writable source trees, homes and temporary directories. The runner
+starts the longest suites first, uses at most three workers and respects
 `NIX_BUILD_CORES`. With one core the same groups run in sequence.
 Each group reports its duration and exit status. A failure in any group
 fails the derivation. Run the isolated failure and workspace checks with
 `bash modules/ci/security/_tests/group-contract.sh`.
+
+The runtime security test establishes connectivity before hardening and
+checks permitted clients after the policy switch. It then runs the six
+independent IPv4 and IPv6 denial checks concurrently inside the storage
+VM. Each has its own two-second timeout and must return the expected
+denial status. All six processes must finish before the test proceeds.
 
 `automation-fixtures` uses the same runner for qualification resolution,
 event routing and the remaining automation checks. Each group constructs

@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,14 +13,18 @@ import unittest
 ROOT = Path(__file__).resolve().parents[4]
 CACHE = 'https://maestro.cachix.org'
 UPSTREAM = 'https://cache.nixos.org'
+# Each synthetic metadata request launches this CLI. Use the already
+# loaded os.path primitives for its hot path, including credential-free calls.
 FAKE = '''
-import fcntl, json, os, pathlib, sys, time
-name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
-fixture = json.loads(pathlib.Path(os.environ.get('PUBLISH_FIXTURE', pathlib.Path(sys.argv[0]).parent.parent / 'fixture.json')).read_text())
+import fcntl, json, os, sys
+name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+root = os.path.dirname(os.path.dirname(sys.argv[0]))
+with open(os.environ.get('PUBLISH_FIXTURE', os.path.join(root, 'fixture.json'))) as stream:
+    fixture = json.load(stream)
 def record_call(call):
     # Metadata probes run concurrently. A reader can otherwise observe an
     # incomplete appended JSON line, causing a spurious fake transport failure.
-    with open(os.environ.get('PUBLISH_CALLS', pathlib.Path(sys.argv[0]).parent.parent / 'calls.jsonl'), 'a+') as stream:
+    with open(os.environ.get('PUBLISH_CALLS', os.path.join(root, 'calls.jsonl')), 'a+') as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
         stream.write(json.dumps(call) + '\\n')
         stream.flush()
@@ -29,13 +34,11 @@ previous = record_call([name, *([os.environ.get('PUBLICATION_PURPOSE','')] if na
 if name == 'curl':
     if fixture.get('require_public_environment') and any(key in os.environ for key in ('GH_TOKEN','GITHUB_TOKEN','REGISTRY_TOKEN','XO_AUTHORITY_TOKEN','CACHIX_MAESTRO_AUTH_TOKEN','CACHIX_AUTH_TOKEN')):sys.exit(2)
     uploaded = any(call[0] == 'cachix' for call in previous)
-    if uploaded and fixture.get('hang'):
-        time.sleep(10)
     if uploaded and fixture.get('exit'):
         sys.stderr.write('fixture-secret untrusted remote details')
         sys.exit(1)
-    key = pathlib.Path(args[-1]).name.removesuffix('.narinfo')
-    path = next(path for path in fixture['local'] if pathlib.Path(path).name.startswith(key))
+    key = os.path.basename(args[-1]).removesuffix('.narinfo')
+    path = next(path for path in fixture['local'] if os.path.basename(path).startswith(key))
     if args[-1].startswith('https://maestro.cachix.org/'):
         record = fixture['remote'].get(path) if uploaded and isinstance(fixture['remote'],dict) else None
         if fixture.get('already_verified') or path in fixture.get('existing',[]):record={'narHash':fixture['local'][path]}
@@ -48,18 +51,21 @@ if name == 'curl':
     data=b'';status='404'
     if raw is not None:data=raw.encode();status='200'
     elif record is not None:
-        data=('StorePath: '+record.get('path',path)+'\\nNarHash: '+record.get('narHash','')+'\\nNarSize: 1\\nURL: nar/fixture.nar.zst\\nReferences: '+(' '.join(pathlib.Path(p).name for p in fixture.get('references',{}).get(path,[])))+'\\n').encode();status='200'
-    pathlib.Path(args[args.index('--output')+1]).write_bytes(data)
+        data=('StorePath: '+record.get('path',path)+'\\nNarHash: '+record.get('narHash','')+'\\nNarSize: 1\\nURL: nar/fixture.nar.zst\\nReferences: '+(' '.join(os.path.basename(p) for p in fixture.get('references',{}).get(path,[])))+'\\n').encode();status='200'
+    with open(args[args.index('--output')+1], 'wb') as stream:
+        stream.write(data)
     print(status,end='')
 elif name == 'maestro-ci-decision-publication':
     if fixture.get('mutate_input_at') == sum(call[0]==name for call in previous):
-        target = pathlib.Path(os.environ['DECISION_SCANS'])
+        from pathlib import Path
+        target = Path(os.environ['DECISION_SCANS'])
         target.chmod(0o600)
         target.write_text('{}')
     if sum(call[0]==name for call in previous)==fixture.get('deny_authority_at'):sys.exit(1)
     if fixture.get('deny_release') and os.environ.get('PUBLICATION_PURPOSE')=='release':sys.exit(1)
 elif name == 'maestro-ci-distribution-restore':
-    pathlib.Path(os.environ['DISTRIBUTION_CLOSURE_METADATA']).write_text(json.dumps({path:{'narHash':digest} for path,digest in fixture['local'].items()}))
+    from pathlib import Path
+    Path(os.environ['DISTRIBUTION_CLOSURE_METADATA']).write_text(json.dumps({path:{'narHash':digest} for path,digest in fixture['local'].items()}))
 elif name == 'nix':
     wanted={value for value in args if value.startswith('/nix/store/')}
     if not wanted:wanted=set(fixture['local'])
@@ -71,6 +77,9 @@ elif name == 'nix':
     print(json.dumps({path:{'narHash':fixture['local'][path],'references':fixture.get('references',{}).get(path,[])} for path in wanted if path in fixture['local']}))
 elif name == 'cachix':
     record_call(['uploaded',*sys.stdin.read().splitlines()])
+    if fixture.get('hang'):
+        with open(os.path.join(root, 'uploaded'), 'w'):
+            pass
 '''
 
 
@@ -243,9 +252,27 @@ class PublishReadback(unittest.TestCase):
         self.assert_rejected(exit=1)
 
     def test_stalled_remote_read_honors_inherited_budget(self):
-        self.env['CI_OPERATION_DEADLINE']=str(time.monotonic()+3)
-        start=time.monotonic();self.assert_rejected(hang=True)
-        self.assertLess(time.monotonic()-start,5)
+        # Two inspections of eight missing paths across three caches launch
+        # 48 curl processes. Avoid spending the readback deadline starting 48
+        # Python interpreters. Only the mock upload can arm the stalled read.
+        (self.native/'curl').write_text('#!'+shutil.which('bash')+r'''
+work=${0%/*}/..
+if [[ -f "$work/uploaded" ]]; then
+    printf '%s\n' "${!#}" >> "$work/stalled"
+    exec sleep 10
+fi
+printf 404
+''')
+        start=time.monotonic()
+        self.env['CI_OPERATION_DEADLINE']=str(start+3)
+        _,calls=self.assert_rejected(hang=True)
+        elapsed=time.monotonic()-start
+        self.assertGreaterEqual(elapsed,3)
+        self.assertLess(elapsed,5)
+        self.assertCountEqual(next(c[1:] for c in calls if c[0]=='uploaded'),self.paths)
+        stalled=(self.work/'stalled').read_text().splitlines()
+        self.assertTrue(stalled)
+        self.assertLessEqual(set(stalled),{CACHE+'/'+Path(p).name[:32]+'.narinfo' for p in self.paths})
 
 
 if __name__=='__main__':unittest.main()
