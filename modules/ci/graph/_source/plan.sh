@@ -17,21 +17,52 @@ fi
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/maestro-graph.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 reused_graph=false
+have_base=false
+if [[ $base =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$base^{commit}"; then
+  have_base=true
+fi
 if [[ ${GITHUB_EVENT_NAME:-} == push && ${GITHUB_REF:-} == refs/heads/main &&
       ${FORCE_BUILD:-false} != true && ${FORCE_ARTIFACT:-false} != true &&
-      $base =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$base^{commit}"; then
+      $have_base == true ]]; then
   mkdir -p "$work/queue"
   if maestro-ci-audit-reuse --graph "$work/queue" "$base"; then
     mv "$work/queue/"{candidate,base,derivations}.json "$output/"
     reused_graph=true
   fi
 fi
-# Evaluate immutable source archives. A moving bookmark can never be a candidate.
+# Independent evaluators use disjoint immutable archives. The optional base
+# can only enable comparison after the candidate passes all normal checks.
+evaluate_graph() {
+  local role=$1 begin=$SECONDS result=0
+  nix eval --accept-flake-config --no-write-lock-file --json \
+    "path:$work/$role#lib.ciGraph.x86_64-linux" >"$output/$role.json" 2>"$output/$role-evaluation.log" || result=$?
+  printf 'Graph evaluation %s took %ss (exit %s)\n' "$role" "$((SECONDS - begin))" "$result" >&2
+  return "$result"
+}
+
+base_pid=
+base_ok=true
 if [[ $reused_graph != true ]]; then
   mkdir -p "$work/candidate"
   git archive "$candidate" | tar -x -C "$work/candidate"
-  if ! nix eval --accept-flake-config --no-write-lock-file --json \
-    "path:$work/candidate#lib.ciGraph.x86_64-linux" >"$output/candidate.json" 2>"$output/candidate-evaluation.log"; then
+  if [[ $have_base == true ]]; then
+    mkdir -p "$work/base"
+    git archive "$base" | tar -x -C "$work/base"
+    # Keep local and single-core planning serial. Both hosted evaluations
+    # share the existing daemon and its unchanged build-job budget.
+    if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && ${DEVENV_CORES:-1} =~ ^[1-9][0-9]*$ &&
+          ${DEVENV_CORES:-1} -gt 1 ]]; then
+      evaluate_graph base &
+      base_pid=$!
+    fi
+  fi
+  candidate_status=0
+  evaluate_graph candidate || candidate_status=$?
+  # Always join the base before inspecting outputs or deleting the archives.
+  if [[ -n $base_pid ]]; then
+    wait "$base_pid" || base_ok=false
+  fi
+  if ((candidate_status)); then
     cat "$output/candidate-evaluation.log" >&2
     printf 'Candidate graph evaluation failed; no product jobs may consume it.\n' >&2
     exit 1
@@ -47,18 +78,14 @@ if [[ -n ${CI_PLAN:-} ]]; then
 else
   printf 'null\n' >"$output/route.json"
 fi
-if [[ $base =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$base^{commit}"; then
-  if [[ $reused_graph == true ]]; then
+if [[ $have_base == true ]]; then
+  if [[ $reused_graph != true && -z $base_pid ]]; then
+    evaluate_graph base || base_ok=false
+  fi
+  if [[ $base_ok == true ]]; then
     args+=(--base "$output/base.json")
   else
-    mkdir -p "$work/base"
-    git archive "$base" | tar -x -C "$work/base"
-    if nix eval --accept-flake-config --no-write-lock-file --json \
-      "path:$work/base#lib.ciGraph.x86_64-linux" >"$output/base.json" 2>"$output/base-evaluation.log"; then
-      args+=(--base "$output/base.json")
-    else
-      printf 'null\n' >"$output/base.json"
-    fi
+    printf 'null\n' >"$output/base.json"
   fi
   git diff --no-ext-diff --no-renames --name-only "$base" "$candidate" -- >"$output/changed-inputs.txt"
   args+=(--base-revision "$base" --changed-inputs "$output/changed-inputs.txt")
@@ -83,6 +110,7 @@ elif [[ $(jq -r '.schemaVersion // 0' "$output/candidate.json") == 1 ]]; then
     else . end) | with_entries(.value |= {outputs,inputDrvs:(if .version == 4 then .inputs.drvs else .inputDrvs end)})' >"$output/derivations.json"
   args+=(--derivations "$output/derivations.json")
 fi
+graph_ready=$(date +%s)
 if jq -e 'type == "object" and has("resolveAfterGraph")' "$output/route.json" >/dev/null; then
   [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_EVENT_NAME:-} =~ ^(pull_request|merge_group|push)$ &&
      ${GRAPH_FORK:-false} != true && ${FORCE_BUILD:-false} != true && ${FORCE_ARTIFACT:-false} != true ]]
@@ -150,8 +178,9 @@ if [[ -n ${GITHUB_OUTPUT:-} ]]; then
   } >>"$GITHUB_OUTPUT"
 fi
 jq -n --argjson elapsedSeconds "$(( $(date +%s) - started ))" \
-  --argjson queueGraphReused "$reused_graph" \
-  '{schemaVersion:1,stage:"graph-planning",elapsedSeconds:$elapsedSeconds,queueGraphReused:$queueGraphReused}' >"$output/timings.json"
+  --argjson queueGraphReused "$reused_graph" --argjson graphReadySeconds "$((graph_ready - started))" \
+  --argjson concurrentEvaluations "$([[ -n $base_pid ]] && echo true || echo false)" \
+  '{schemaVersion:1,stage:"graph-planning",elapsedSeconds:$elapsedSeconds,$queueGraphReused,$graphReadySeconds,$concurrentEvaluations}' >"$output/timings.json"
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
   {
     printf '### CI derivation comparison (%s)\n\n' "$(jq -r .mode "$output/plan.json")"

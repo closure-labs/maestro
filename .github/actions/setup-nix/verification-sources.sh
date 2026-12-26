@@ -19,6 +19,18 @@ while IFS= read -r hash; do
   paths+=("$path")
 done <<<"$hashes"
 [[ ${#paths[@]} == 2 ]]
-printf 'Batching locked verification sources %s and %s\n' "${paths[@]}"
-"$nix_cli" copy --from https://cache.nixos.org/ "${paths[@]}"
+printf 'Fetching locked verification sources %s and %s\n' "${paths[@]}"
+# The two nixpkgs snapshots have independent content addresses. Start both
+# transfers inside the existing setup deadline and reap both even on a miss.
+if [[ ${paths[0]} == "${paths[1]}" ]]; then paths=("${paths[0]}"); fi
+workers=()
+for path in "${paths[@]}"; do
+  "$nix_cli" copy --from https://cache.nixos.org/ "$path" &
+  workers+=("$!")
+done
+status=0
+for worker in "${workers[@]}"; do
+  wait "$worker" || status=1
+done
+(( status == 0 )) || exit 1
 echo 'Verification sources ready'

@@ -115,8 +115,12 @@ positive numeric budgets before writing runner environment/path files;
 the credential access reason is a fixed literal. Injection fixtures verify
 invalid or multiline values leave those files unchanged.
 The setup writes supported overrides to `nix.custom.conf`, derives jobs/cores
-from detected CPU and RAM, reserves 8 GiB for VM tests and runner processes,
-and exports the same budget to devenv. Runners with at most 8 GiB reserve
+from detected CPU and RAM and exports the same budget to devenv.
+The default reserve for VM tests and runner processes is 8 GiB.
+On audit runners with at least four CPUs reporting 15.5 to just under
+16 GiB of usable RAM, Nix gets two jobs with two cores each. This leaves
+at least 7.5 GiB for the two test VMs, evaluation and the OS. Other jobs
+keep the default reserve. Runners with at most 8 GiB reserve
 2 GiB and execute one build at a time, with a one-core minimum on very small
 runners. A four-core, 16 GiB runner gets two jobs with two cores each;
 a two-core, 7 GiB runner gets one job with two cores. Workflow fixtures prevent
@@ -515,6 +519,20 @@ immutable installer state, caches, SBOMs, attestations, and release flow.
 [Back to documentation](index.md)
 
 ### Native audit and qualification diagnostics
+
+On hosted runners with more than one configured core, Plan CI evaluates
+immutable candidate and base archives concurrently. An invalid candidate
+stops planning. A failed base evaluation requires complete qualification.
+A protected main push can import the queue's evaluated graphs only after
+checking the exact candidate, base, successful attempt and bound digests.
+The planner still resolves native qualification and binds its own result.
+`maestro-ci-graph/timings.json` records whether the graph came from the
+queue, whether evaluations overlapped and the time to graph readiness.
+
+The evidence job fetches the two locked nixpkgs sources concurrently
+from the public Nix cache within the existing setup deadline. A miss
+uses normal flake resolution. Native verification and final result binding
+still run on the current attempt.
 
 The existing CI audit uploads `maestro-audit-route` (or the explicitly selected
 pilot audit job's artifact) on success and failure. `audit.json` is the native

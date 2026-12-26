@@ -58,7 +58,7 @@ in {
     runtimeInputs = [pkgs.python3 pkgs.git boundedGh];
     text = ''
       export PYTHONDONTWRITEBYTECODE=1
-      exec python3 ${../_source/audit-reuse.py}
+      exec python3 ${../_source/audit-reuse.py} "$@"
     '';
   };
   repository-audit = mkCommand {

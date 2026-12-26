@@ -12,14 +12,18 @@ import unittest
 ROOT = Path(__file__).resolve().parents[4]
 CACHE = 'https://maestro.cachix.org'
 UPSTREAM = 'https://cache.nixos.org'
+# Each synthetic metadata request launches this CLI. Use the already
+# loaded os.path primitives for its hot path, including credential-free calls.
 FAKE = '''
-import fcntl, json, os, pathlib, sys, time
-name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
-fixture = json.loads(pathlib.Path(os.environ.get('PUBLISH_FIXTURE', pathlib.Path(sys.argv[0]).parent.parent / 'fixture.json')).read_text())
+import fcntl, json, os, sys, time
+name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+root = os.path.dirname(os.path.dirname(sys.argv[0]))
+with open(os.environ.get('PUBLISH_FIXTURE', os.path.join(root, 'fixture.json'))) as stream:
+    fixture = json.load(stream)
 def record_call(call):
     # Metadata probes run concurrently. A reader can otherwise observe an
     # incomplete appended JSON line, causing a spurious fake transport failure.
-    with open(os.environ.get('PUBLISH_CALLS', pathlib.Path(sys.argv[0]).parent.parent / 'calls.jsonl'), 'a+') as stream:
+    with open(os.environ.get('PUBLISH_CALLS', os.path.join(root, 'calls.jsonl')), 'a+') as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
         stream.write(json.dumps(call) + '\\n')
         stream.flush()
@@ -34,8 +38,8 @@ if name == 'curl':
     if uploaded and fixture.get('exit'):
         sys.stderr.write('fixture-secret untrusted remote details')
         sys.exit(1)
-    key = pathlib.Path(args[-1]).name.removesuffix('.narinfo')
-    path = next(path for path in fixture['local'] if pathlib.Path(path).name.startswith(key))
+    key = os.path.basename(args[-1]).removesuffix('.narinfo')
+    path = next(path for path in fixture['local'] if os.path.basename(path).startswith(key))
     if args[-1].startswith('https://maestro.cachix.org/'):
         record = fixture['remote'].get(path) if uploaded and isinstance(fixture['remote'],dict) else None
         if fixture.get('already_verified') or path in fixture.get('existing',[]):record={'narHash':fixture['local'][path]}
@@ -48,18 +52,21 @@ if name == 'curl':
     data=b'';status='404'
     if raw is not None:data=raw.encode();status='200'
     elif record is not None:
-        data=('StorePath: '+record.get('path',path)+'\\nNarHash: '+record.get('narHash','')+'\\nNarSize: 1\\nURL: nar/fixture.nar.zst\\nReferences: '+(' '.join(pathlib.Path(p).name for p in fixture.get('references',{}).get(path,[])))+'\\n').encode();status='200'
-    pathlib.Path(args[args.index('--output')+1]).write_bytes(data)
+        data=('StorePath: '+record.get('path',path)+'\\nNarHash: '+record.get('narHash','')+'\\nNarSize: 1\\nURL: nar/fixture.nar.zst\\nReferences: '+(' '.join(os.path.basename(p) for p in fixture.get('references',{}).get(path,[])))+'\\n').encode();status='200'
+    with open(args[args.index('--output')+1], 'wb') as stream:
+        stream.write(data)
     print(status,end='')
 elif name == 'maestro-ci-decision-publication':
     if fixture.get('mutate_input_at') == sum(call[0]==name for call in previous):
-        target = pathlib.Path(os.environ['DECISION_SCANS'])
+        from pathlib import Path
+        target = Path(os.environ['DECISION_SCANS'])
         target.chmod(0o600)
         target.write_text('{}')
     if sum(call[0]==name for call in previous)==fixture.get('deny_authority_at'):sys.exit(1)
     if fixture.get('deny_release') and os.environ.get('PUBLICATION_PURPOSE')=='release':sys.exit(1)
 elif name == 'maestro-ci-distribution-restore':
-    pathlib.Path(os.environ['DISTRIBUTION_CLOSURE_METADATA']).write_text(json.dumps({path:{'narHash':digest} for path,digest in fixture['local'].items()}))
+    from pathlib import Path
+    Path(os.environ['DISTRIBUTION_CLOSURE_METADATA']).write_text(json.dumps({path:{'narHash':digest} for path,digest in fixture['local'].items()}))
 elif name == 'nix':
     wanted={value for value in args if value.startswith('/nix/store/')}
     if not wanted:wanted=set(fixture['local'])

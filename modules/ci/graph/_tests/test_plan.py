@@ -21,7 +21,7 @@ SOURCE = Path(__file__).parents[1] / '_source'
 class NativePlan(unittest.TestCase):
     def execute(self, *, active=True, unknown_base=False, legacy=False, unmapped=False,
                 force=False, fork=False, validate_only=False, retained=False, bad_native=False, interrupted=False,
-                bad_candidate='', event_name='workflow_dispatch', changed_paths=None, product_change=None,
+                bad_candidate='', bad_base=False, concurrent=False, event_name='workflow_dispatch', changed_paths=None, product_change=None,
                 event_change=None, verify_tampering=False, probe=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -124,6 +124,19 @@ import os,sys
 from pathlib import Path
 if sys.argv[1] == 'eval':
     kind = 'base' if '/base#' in sys.argv[-1] else 'candidate'
+    if os.environ['FIXTURE_CONCURRENT'] == 'true':
+        # A bounded barrier checks actual overlap without timing the runner.
+        import time
+        root = Path(os.environ['FIXTURE_ROOT'])
+        (root / (kind + '.ready')).touch()
+        deadline = time.monotonic() + 10
+        while not all((root / (name + '.ready')).exists() for name in ('base', 'candidate')):
+            if time.monotonic() > deadline:
+                raise SystemExit('Graph evaluations did not overlap')
+            time.sleep(0.01)
+    if kind == 'base' and os.environ['FIXTURE_BAD_BASE'] == 'true':
+        print(Path(os.environ['FIXTURE_ROOT'], 'base-graph.json').read_text())
+        raise SystemExit('Ignore even valid base bytes after a failed evaluation')
     if kind == 'candidate' and os.environ['FIXTURE_BAD_CANDIDATE'] == 'evaluation':
         raise SystemExit('Candidate evaluation failed')
     print(Path(os.environ['FIXTURE_ROOT'],kind+'-graph.json').read_text())
@@ -165,6 +178,8 @@ Path('maestro-qualification-state.json').write_text(json.dumps(
             output.touch()
             env.update(PATH=str(binary) + os.pathsep + os.environ['PATH'], FIXTURE_ROOT=str(root),
                        FIXTURE_BAD_NATIVE=str(bad_native).lower(), FIXTURE_INTERRUPT=str(interrupted).lower(),
+                       RUNNER_ENVIRONMENT='github-hosted', DEVENV_CORES='3' if concurrent else '1',
+                       FIXTURE_CONCURRENT=str(concurrent).lower(), FIXTURE_BAD_BASE=str(bad_base).lower(),
                        FIXTURE_BAD_CANDIDATE=bad_candidate,
                        GITHUB_SHA=revision, GITHUB_RUN_ID='99', GITHUB_EVENT_NAME=event_name,
                        GITHUB_REPOSITORY=repository, GITHUB_EVENT_PATH=str(root / 'event.json'),
@@ -209,6 +224,10 @@ Path('maestro-qualification-state.json').write_text(json.dumps(
             final = json.loads(route_file.read_text()) if route_file.exists() else None
             state_file = root / 'maestro-qualification-state.json'
             state = json.loads(state_file.read_text()) if state_file.exists() else None
+            if result.returncode == 0:
+                timing = json.loads((root / 'ci-graph/timings.json').read_text())
+                self.assertEqual(timing['concurrentEvaluations'], concurrent)
+                self.assertLessEqual(timing['graphReadySeconds'], timing['elapsedSeconds'])
             if plan and plan.get('repositoryOnly'):
                 def verify():
                     return subprocess.run(['maestro-ci-graph', '--verify-repository-only', 'ci-graph'],
@@ -242,7 +261,7 @@ Path('maestro-qualification-state.json').write_text(json.dumps(
                     mode = 'fresh' if fresh else 'discover'
                     result, plan, final, state, outputs, revision, _ = self.execute(
                         event_name=event, changed_paths=['modules/change.nix'], unknown_base=fresh,
-                        probe='graph-' + mode)
+                        probe='graph-' + mode, concurrent=event != 'push')
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn('Graph-first qualification: ' + mode, result.stderr)
                     self.assertEqual(plan['completeQualificationRequired'], fresh)
@@ -278,7 +297,8 @@ Path('maestro-qualification-state.json').write_text(json.dumps(
         self.assertEqual(plan['decisions']['routePlanSha256'], graph.digest(final))
 
     def test_fallback_regenerates_both_plan_and_current_producer_state(self):
-        for case in ({'unknown_base': True}, {'legacy': True}, {'unmapped': True},
+        for case in ({'unknown_base': True}, {'bad_base': True, 'concurrent': True},
+                     {'legacy': True}, {'unmapped': True},
                      {'force': True}, {'fork': True}, {'retained': True}):
             with self.subTest(case=case):
                 result, plan, final, state, outputs, revision, _ = self.execute(**case)
@@ -314,7 +334,7 @@ Path('maestro-qualification-state.json').write_text(json.dumps(
     def test_invalid_candidate_stops_before_routes_or_product_gate_outputs(self):
         for kind in ('evaluation', 'malformed'):
             with self.subTest(kind=kind):
-                result, plan, final, state, outputs, _, _ = self.execute(bad_candidate=kind)
+                result, plan, final, state, outputs, _, _ = self.execute(bad_candidate=kind, concurrent=True)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIsNone(plan)
                 self.assertIsNone(final)

@@ -75,14 +75,18 @@ class NativePrepare(unittest.TestCase):
             path=prepare.WORKFLOW, event='push', status='completed', conclusion='success')}
         fake=self.bin / 'gh'
         fake.write_text('#!'+sys.executable+'\n'+'''
-import base64,hashlib,json,os,sys
-from pathlib import Path
-state=json.loads(Path(os.environ['NATIVE_FIXTURE_STATE']).read_text());args=sys.argv[1:]
+import json,os,sys
+with open(os.environ['NATIVE_FIXTURE_STATE']) as stream:state=json.load(stream)
+args=sys.argv[1:]
 if state.get('oversizedResponse'):
     sys.stdout.write('x' * (5 * 1024**2));sys.exit(0)
-log=Path(os.environ['NATIVE_FIXTURE_CALLS']);previous=log.read_text().splitlines() if log.exists() else []
-with log.open('a') as out:out.write(json.dumps(args)+'\\n')
+log=os.environ['NATIVE_FIXTURE_CALLS']
+with open(log,'a+') as out:
+    out.seek(0)
+    previous=out.read().splitlines()
+    out.write(json.dumps(args)+'\\n')
 if args[:3]==['api','--method','GET']:
+    import base64
     path=args[3];prefix='repos/closure-labs/maestro/'
     if path==prefix+'git/ref/heads/main':
         after=any('git/ref/heads/main' in row for row in previous)
@@ -97,6 +101,8 @@ if args[:3]==['api','--method','GET']:
     else:raise AssertionError('Unexpected endpoint/history/ledger/mutation: '+path)
     print(json.dumps(value))
 elif args[:2]==['attestation','verify']:
+    import hashlib
+    from pathlib import Path
     revision='b'*40 if Path(args[2]).name=='original-ci-result.json' else 'a'*40
     for flag,value in [('--repo','closure-labs/maestro'),('--signer-workflow','closure-labs/maestro/.github/workflows/ci.yml'),
                        ('--source-ref','refs/heads/main'),('--source-digest',revision),('--signer-digest',revision),('--format','json')]:

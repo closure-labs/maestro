@@ -11,6 +11,11 @@ memory_mb=${2:-$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)}
 memory_budget=$((memory_mb - 8192))
 if ((memory_mb <= 8192)); then
   memory_budget=$((memory_mb - 2048))
+elif [[ ${GITHUB_JOB:-} == audit ]] && ((cpus >= 4 && memory_mb >= 15872 && memory_mb < 16384)); then
+  # The hosted 16 GiB runner exposes about 15,982 MiB. Reserve at least
+  # 7.5 GiB for the two test VMs, evaluation and the OS. This allows two
+  # 4 GiB builds in the repository audit, with no change to product jobs.
+  memory_budget=8192
 fi
 ((memory_budget >= 2048)) || memory_budget=2048
 jobs=$((cpus / 2))

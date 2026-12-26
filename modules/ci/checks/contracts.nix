@@ -248,6 +248,8 @@
           bash ./modules/ci/checks/_tests/fix-nix-hashes.sh
           bash ./modules/ci/checks/_tests/ci-runtime-config.sh
           bash ./modules/ci/checks/_tests/cache-validation.sh
+          # Exercise argument forwarding through the packaged graph reuse CLI.
+          ${lib.getExe packages.maestro-ci-audit-reuse} --help | grep -F -- '--graph' >/dev/null
         '';
       in
         mkSourceCheck {
