@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -30,6 +31,68 @@ def archive(files):
         for name, value in files.items():
             output.writestr(name, value)
     return buffer.getvalue()
+
+
+@unittest.skipUnless(sys.platform == 'linux' and Path('/proc/self/fd').is_dir(), 'hosted Linux transport')
+class RangeDownload(unittest.TestCase):
+    def setUp(self):
+        self.data = archive({PART: b'0123456789' * 1025})
+        self.artifact = dict(id=123, digest='sha256:' + hashlib.sha256(self.data).hexdigest(),
+                             size_in_bytes=len(self.data))
+        self.calls = []
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.directory = Path(self.temp.name)
+
+    def download(self, mode, qualification=True):
+        barrier = threading.Barrier(4, timeout=10)
+        def read(args, *, stdout, **kwargs):
+            self.assertEqual(args[-1], 'repos/closure-labs/maestro/actions/artifacts/123/zip')
+            self.assertEqual(kwargs['timeout'], 900)
+            self.assertTrue(kwargs['check'])
+            self.calls.append(args)
+            if mode == 'single':
+                self.assertNotIn('-H', args)
+                stdout.write(self.data)
+                return
+            self.assertIsNotNone(download.operations.DEADLINE.get())
+            first, last = map(int, args[3].removeprefix('Range: bytes=').split('-'))
+            self.assertEqual(stdout.tell(), first)
+            data = self.data[first:last+1]
+            if first == 0:
+                if mode == 'whole': data = self.data
+                if mode == 'short-start': data = data[:-1]
+            else:
+                barrier.wait()
+                if mode == 'error': raise subprocess.CalledProcessError(1, args)
+                if mode == 'short': data = data[:-1]
+                if mode == 'extra': data += b'!'
+                if mode == 'tamper': data = b'!' + data[1:]
+            stdout.write(data)
+        with patch.object(download, 'RANGE_THRESHOLD', 64), patch.object(download, 'FIRST_RANGE', 31), \
+                patch.object(download.operations, 'run', side_effect=read):
+            download.download_archive(self.artifact, self.directory, qualification=qualification)
+
+    def test_nonoverlapping_writes_reconstruct_the_authenticated_zip(self):
+        self.download('ranges')
+        self.assertEqual(len(self.calls), 5)
+        self.assertEqual((self.directory / PART).read_bytes(), b'0123456789' * 1025)
+
+    def test_full_response_is_used_once_if_service_ignores_range(self):
+        self.download('whole')
+        self.assertEqual(len(self.calls), 1)
+        self.assertTrue((self.directory / PART).is_file())
+
+    def test_other_downloads_keep_a_single_get(self):
+        self.download('single', qualification=False)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_ranges_cannot_replace_whole_archive_integrity(self):
+        for mode in ('short-start', 'short', 'extra', 'tamper', 'error'):
+            with self.subTest(mode=mode), patch.object(download, 'extract') as extract:
+                with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                    self.download(mode)
+                extract.assert_not_called()
 
 
 class SplitTransport(unittest.TestCase):

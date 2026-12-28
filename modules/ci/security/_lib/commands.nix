@@ -70,9 +70,18 @@ in {
     runtimeInputs = commonInputs ++ [pkgs.python3];
     source = ../_source/security-verdict.sh;
   };
+  security-prefetch = mkCommand {
+    name = "security-prefetch";
+    prefix = ''
+      export MAESTRO_GRYPE_HANDOFF_SOURCE=${../_source/grype-handoff.py}
+    '';
+    runtimeInputs = [pkgs.python3 pkgs.grype];
+    source = ../_source/security-prefetch.sh;
+  };
   security-scan = mkCommand {
     name = "security-scan";
     prefix = ''
+      export MAESTRO_GRYPE_HANDOFF_SOURCE=${../_source/grype-handoff.py}
       export MAESTRO_CI_TIME=${pkgs.time}/bin/time
       ${builtins.readFile ../../checks/_source/measure-phase.sh}
       MAESTRO_SECURITY_POLICY="''${MAESTRO_SYSTEM_ROOT:-$PWD}/modules/ci/security/_source/security-policy.json"

@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import unittest
 from pathlib import Path
 import tempfile
@@ -251,7 +252,8 @@ class CacheFirst(unittest.TestCase):
             'def api(endpoint):\n'
             ' if endpoint=="actions/runs/123":return '+repr(dict(id=123,run_attempt=1,head_sha=REVISION,path='.github/workflows/ci.yml'))+'\n'
             ' return {"total_count":0,"artifacts":[]}\n'
-            'def distribution_transport(evidence,scans,run,inventory):\n'
+            'def distribution_transport(evidence,scans,run,inventory,*,qualification):\n'
+            ' assert qualification is True\n'
             ' (evidence/"lazy-reader-called").write_text(str(run["id"]))\n')
         with patch.dict(os.environ,{'MAESTRO_DECISION_DOWNLOAD_SOURCE':str(reader)}), \
                 patch.object(restore.common,'__file__',str(self.directory/'isolated-decisions/common.py')):
@@ -259,6 +261,80 @@ class CacheFirst(unittest.TestCase):
         self.assertEqual((self.directory/'lazy-reader-called').read_text(),'123')
         package = Path(__file__).parents[4]/'modules/features/installer/_lib/commands.nix'
         self.assertIn('MAESTRO_DECISION_DOWNLOAD_SOURCE=${../../../ci/authority/_source/decision-download.py}',package.read_text())
+
+
+class ScanOverlap(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.output = Path(self.temp.name) / 'workflow'
+        env = dict(GITHUB_ACTIONS='true', GITHUB_JOB='qualification', QUALIFICATION_CACHE_FIRST='true',
+                   GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='2', GITHUB_SHA=REVISION,
+                   GITHUB_REPOSITORY='closure-labs/maestro', GITHUB_ENV=str(self.output),
+                   RUNNER_TEMP=self.temp.name, GH_TOKEN='fixture-only', GRYPE_DB_UPDATE_URL='invalid',
+                   MAESTRO_GRYPE_PREFETCH='/fixture', GITHUB_OUTPUT='other-file')
+        context = patch.dict(os.environ, env, clear=True)
+        context.start()
+        self.addCleanup(context.stop)
+        self.hint = b'MAESTRO_GRYPE_HANDOFF=' + b'a' * 32 + b':' + b'b' * 64 + b'\n'
+
+    def test_only_a_complete_parallel_update_forwards_one_hint(self):
+        both = threading.Barrier(2, timeout=10)
+        def run(args, *, env, cwd, **options):
+            self.assertEqual(args, ['/fixture'])
+            self.assertEqual(set(env), {'RUNNER_TEMP', 'GITHUB_ACTIONS', 'GITHUB_JOB', 'GITHUB_REPOSITORY',
+                                        'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_SHA', 'PATH',
+                                        'HOME', 'GITHUB_ENV'})
+            self.assertEqual(env['HOME'], cwd)
+            self.assertNotEqual(env['GITHUB_ENV'], str(self.output))
+            self.assertTrue(options['check'])
+            Path(env['GITHUB_ENV']).write_bytes(self.hint)
+            both.wait()
+        with patch.object(restore.common.operations, 'run', side_effect=run):
+            with restore.prepare_scan():
+                both.wait()
+                self.assertFalse(self.output.exists())
+        self.assertEqual(self.output.read_bytes(), self.hint)
+
+    def test_fallback_cannot_forward_partial_or_extra_settings(self):
+        for result in (b'', self.hint[:-1], self.hint + b'OTHER=1\n', subprocess.TimeoutExpired('mock', 1)):
+            def run(args, *, env, **options):
+                if isinstance(result, Exception):
+                    raise result
+                Path(env['GITHUB_ENV']).write_bytes(result)
+            with self.subTest(result=result), patch.object(restore.common.operations, 'run', side_effect=run):
+                with restore.prepare_scan():
+                    pass
+                self.assertFalse(self.output.exists())
+
+    def test_non_regular_receipt_cannot_forward_a_hint(self):
+        target = Path(self.temp.name) / 'target'
+        target.write_bytes(self.hint)
+        for create in (os.mkfifo, lambda path: path.symlink_to(target), lambda path: os.link(target, path)):
+            def run(args, *, env, **options):
+                create(Path(env['GITHUB_ENV']))
+            with self.subTest(create=create), patch.object(restore.common.operations, 'run', side_effect=run):
+                with restore.prepare_scan():
+                    pass
+                self.assertFalse(self.output.exists())
+
+    def test_failed_authority_cancels_prefetch_and_never_writes_hint(self):
+        stopped = threading.Event()
+        def wait_for_stop(*args):
+            if restore.common.operations.CANCELLATION.get().wait(5):
+                stopped.set()
+            return self.hint
+        with patch.object(restore, 'prefetch_database', side_effect=wait_for_stop):
+            with self.assertRaisesRegex(ValueError, 'bad signature'), restore.prepare_scan():
+                raise ValueError('bad signature')
+        self.assertTrue(stopped.is_set())
+        self.assertFalse(self.output.exists())
+
+    def test_other_jobs_do_not_prefetch(self):
+        with patch.dict(os.environ, {'GITHUB_JOB': 'other'}), patch.object(restore, 'prefetch_database') as run:
+            with restore.prepare_scan():
+                pass
+            run.assert_not_called()
 
 
 class NativeSubprocess(unittest.TestCase):

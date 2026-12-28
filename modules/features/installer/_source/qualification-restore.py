@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Restore attested candidate bytes for qualification, independently of human admission."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import copy_context
 import hashlib
 import importlib.util
 import json
 import os
 import re
 from pathlib import Path
+import stat
 import sys
 import subprocess
 import tempfile
+import time
 
 sys.path.insert(0, os.environ.get('MAESTRO_DECISION_CORE', str((Path(__file__).parent / '../../../ci/authority/_source/decisions'))))
 import common
@@ -101,7 +106,59 @@ def fetch_transport(evidence, scans, download=None):
     common.require(type(inventory.get('total_count')) is int
                    and inventory['total_count'] == len(inventory['artifacts']) <= 100,
                    'Incomplete lazy transport artifact inventory')
-    download.distribution_transport(Path(evidence), scans, run, inventory)
+    download.distribution_transport(Path(evidence), scans, run, inventory, qualification=True)
+
+
+def prefetch_database(command, work):
+    """The optional update owns neither a GitHub credential nor a workflow file."""
+    env = {key: os.environ[key] for key in (
+        'RUNNER_TEMP', 'GITHUB_ACTIONS', 'GITHUB_REPOSITORY', 'GITHUB_JOB', 'GITHUB_RUN_ID',
+        'GITHUB_RUN_ATTEMPT', 'GITHUB_SHA', 'SSL_CERT_FILE', 'NIX_SSL_CERT_FILE') if key in os.environ}
+    receipt = Path(work) / 'handoff'
+    env.update(PATH=os.defpath, HOME=work, GITHUB_ENV=str(receipt))
+    started = time.monotonic()
+    try:
+        common.operations.run([command], env=env, cwd=work, timeout=240, check=True,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with os.fdopen(os.open(receipt, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 127:
+                return None
+            hint = stream.read(128)
+        if re.fullmatch(rb'MAESTRO_GRYPE_HANDOFF=[a-f0-9]{32}:[a-f0-9]{64}\n', hint):
+            return hint
+    except (OSError, subprocess.SubprocessError):
+        pass  # The scan still requires a live, valid database.
+    finally:
+        print(f'Qualification database preparation took {time.monotonic()-started:.3f}s', file=sys.stderr)
+    return None
+
+
+@contextmanager
+def prepare_scan():
+    command = os.environ.get('MAESTRO_GRYPE_PREFETCH')
+    if not (command and os.environ.get('GITHUB_ACTIONS') == 'true'
+            and os.environ.get('GITHUB_JOB') == 'qualification'
+            and os.environ.get('QUALIFICATION_CACHE_FIRST') == 'true'
+            and os.environ.get('RUNNER_TEMP') and os.environ.get('GITHUB_ENV')):
+        yield
+        return
+    with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as work, \
+            ThreadPoolExecutor(max_workers=1) as pool, common.operations.cancellation_scope() as stop:
+        worker = pool.submit(copy_context().run, prefetch_database, command, work)
+        try:
+            yield
+            waiting = time.monotonic()
+            hint = worker.result()
+        finally:
+            stop.set()
+        # Only a successful authenticated restore can forward this single hint.
+        if hint:
+            with open(os.environ['GITHUB_ENV'], 'ab') as target:
+                target.write(hint)
+            print(f'Qualification waited {time.monotonic()-waiting:.3f}s for Grype', file=sys.stderr)
+        else:
+            print('No database handoff. The scan will fetch its own database.', file=sys.stderr)
 
 
 def restore(cfg, evidence, inventory, paths, transfer, source_sha=None, legacy_paths=None,
@@ -110,6 +167,7 @@ def restore(cfg, evidence, inventory, paths, transfer, source_sha=None, legacy_p
     # technical health, not risk acceptance. Expired observations can restore
     # their original bytes so a fresh native scan can be produced.
     evidence, inventory = Path(evidence), Path(inventory)
+    started = time.monotonic()
     scans = common.scans(evidence / 'scans.json', cfg, allow_expired=True)
     product = common.product(evidence / 'product.json', cfg, scans)
     if source_sha is not None:
@@ -132,6 +190,7 @@ def restore(cfg, evidence, inventory, paths, transfer, source_sha=None, legacy_p
     bound = {value['storePath']: value for value in subjects}
     common.require(len(bound) == len(subjects) and bound == identities,
                    'Native inventory roots differ from authenticated product')
+    print(f'Qualification evidence verification took {time.monotonic()-started:.3f}s', file=sys.stderr)
     origin = 'local-store'
     if all(Path(path).exists() for path in identities):
         transfer.verify_roots(list(identities.values()))
@@ -157,12 +216,16 @@ def main():
     spec = importlib.util.spec_from_file_location('distribution_cache', os.environ['MAESTRO_DISTRIBUTION_CACHE_SOURCE'])
     transfer = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(transfer)
-    current, historical = expected_paths(root)
-    result = restore(cfg, Path(os.environ.get('QUALIFICATION_EVIDENCE', 'qualified-distribution')),
-                     Path(os.environ.get('SECURITY_INVENTORY', 'candidate')), current, transfer,
-                     os.environ.get('QUALIFICATION_SOURCE_SHA'), historical,
-                     substitute=cache_roots if os.environ.get('QUALIFICATION_CACHE_FIRST') == 'true' else None,
-                     ensure_transport=fetch_transport if os.environ.get('QUALIFICATION_CACHE_FIRST') == 'true' else None)
+    with prepare_scan():
+        started = time.monotonic()
+        current, historical = expected_paths(root)
+        print(f'Qualification output evaluation took {time.monotonic()-started:.3f}s', file=sys.stderr)
+        cache_first = os.environ.get('QUALIFICATION_CACHE_FIRST') == 'true'
+        result = restore(cfg, Path(os.environ.get('QUALIFICATION_EVIDENCE', 'qualified-distribution')),
+                         Path(os.environ.get('SECURITY_INVENTORY', 'candidate')), current, transfer,
+                         os.environ.get('QUALIFICATION_SOURCE_SHA'), historical,
+                         substitute=cache_roots if cache_first else None,
+                         ensure_transport=fetch_transport if cache_first else None)
     common.emit(result)
 
 

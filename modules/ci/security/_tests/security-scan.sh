@@ -32,11 +32,21 @@ PYTHON
 cat >"$temporary/bin/grype" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $1 == --config && $(cat "$2") == '{}' ]]
+[[ $1 == --config && $(<"$2") == '{}' ]]
 shift 2
 [[ $GRYPE_DB_MAX_ALLOWED_BUILT_AGE == 48h && $GRYPE_DB_VALIDATE_AGE == true &&
+   $GRYPE_DB_VALIDATE_BY_HASH_ON_START == true &&
    $GRYPE_DB_AUTO_UPDATE == true && $GRYPE_DB_REQUIRE_UPDATE_CHECK == true ]]
 [[ -z ${GRYPE_DB_UPDATE_URL:-}${GRYPE_IGNORE:-}${GRYPE_CONFIG:-} ]]
+if [[ "$1 ${2:-}" == 'db update' ]]; then
+  [[ -z ${GH_TOKEN:-}${GITHUB_TOKEN:-}${GITHUB_ENV:-}${MAESTRO_FIXTURE_SECRET:-} ]]
+  [[ ! -e $GRYPE_DB_CACHE_DIR ]]
+  @mkdir@ -p "$GRYPE_DB_CACHE_DIR/6"
+  printf '%s' installed >"$GRYPE_DB_CACHE_DIR/6/vulnerability.db"
+  printf '%s' metadata >"$GRYPE_DB_CACHE_DIR/6/import.json"
+  printf '%s' recent >"$GRYPE_DB_CACHE_DIR/6/last_update_check"
+  exit 0
+fi
 if [[ $1 == version ]]; then printf '{"version":"fixture"}\n'; exit 0; fi
 if [[ "$1 ${2:-}" == 'db status' ]]; then
   if [[ ${FAKE_GRYPE_DB_STALE:-false} == true || ${FAKE_GRYPE_UPDATE_FAILURE:-false} == true ]]; then
@@ -48,6 +58,18 @@ fi
 [[ ${FAKE_GRYPE_FAILURE:-false} == false ]] || exit 2
 [[ ${FAKE_GRYPE_DB_STALE:-false} == false && ${FAKE_GRYPE_UPDATE_FAILURE:-false} == false ]] || exit 2
 if [[ $1 == *scanner-check.cdx.json ]]; then
+  if [[ ${EXPECT_PREFETCH:-false} == true ]]; then
+    [[ $GRYPE_DB_MAX_UPDATE_CHECK_FREQUENCY == 0s && ! -e $GRYPE_DB_CACHE_DIR/6/last_update_check ]]
+    [[ $(<"$GRYPE_DB_CACHE_DIR/6/vulnerability.db") == installed &&
+       $(<"$GRYPE_DB_CACHE_DIR/6/import.json") == metadata ]]
+  else
+    [[ ! -e $GRYPE_DB_CACHE_DIR/6 ]]
+  fi
+  if [[ -n ${OVERLAP_CHECK:-} ]]; then
+    : >"$OVERLAP_CHECK/grype"
+    for _ in {1..100}; do [[ -e $OVERLAP_CHECK/cargo ]] && break; sleep .05; done
+    [[ -e $OVERLAP_CHECK/cargo ]]
+  fi
   if [[ ${FAKE_GRYPE_MISSING_NPM:-false} == true ]]; then
     printf '{"matches":[{"artifact":{"name":"openssl"}}]}\n'; exit 0
   fi
@@ -60,6 +82,11 @@ cat >"$temporary/bin/cargo-audit" <<'EOF'
 set -euo pipefail
 [[ $1 == audit ]]
 if [[ ${2:-} == --version ]]; then printf '%s\n' "${FAKE_AUDIT_VERSION:-cargo-audit fixture}"; exit 0; fi
+if [[ -n ${OVERLAP_CHECK:-} ]]; then
+  : >"$OVERLAP_CHECK/cargo"
+  for _ in {1..100}; do [[ -e $OVERLAP_CHECK/grype ]] && break; sleep .05; done
+  [[ -e $OVERLAP_CHECK/grype ]]
+fi
 if [[ ${FAKE_AUDIT_FAILURE:-false} == true ]]; then printf '{"error":"database unavailable"}\n'; exit 1; fi
 printf '{"vulnerabilities":{"list":[{"advisory":{"id":"RUSTSEC-fixture","cvss":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"},"package":{"name":"crate","version":"1"}}]}}\n'
 exit 1
@@ -76,6 +103,7 @@ set -euo pipefail
 [[ $1 == -C && $2 == */rustsec && $3 == rev-parse && $4 == HEAD ]]
 printf '%040d\n' 1
 EOF
+sed -i "s|@mkdir@|$(command -v mkdir)|" "$temporary/bin/grype"
 sed -i "1c#!${BASH}" "$temporary/bin/grype" "$temporary/bin/cargo-audit" "$temporary/bin/cargo" "$temporary/bin/git"
 chmod +x "$temporary/bin/grype" "$temporary/bin/cargo-audit" "$temporary/bin/cargo" "$temporary/bin/git"
 # Ambient flags and config discovery must not suppress scanning or updates.
@@ -87,6 +115,41 @@ jq -e '.valid == true and (.built | endswith("Z"))' "$temporary/report/grype-dat
 jq -e '.status == "complete" and .scannerHealth == "healthy" and .securityContext.execution.User == "xo" and (.observations | length == 2) and all(.observations[]; .locationCoverage == "complete" and (.exposureBindings | length > 0))' "$temporary/report/security-result.json" >/dev/null
 jq -e 'length == 2 and any(.[]; .advisory == "RUSTSEC-fixture" and .severity == "critical")' "$temporary/report/findings.json" >/dev/null
 jq -e '.mode == "report" and (.results | length == 2) and (.unresolved_critical | length == 1) and (.dispositions | length == 0)' "$temporary/report/critical-applicability.json" >/dev/null
+# Only a same-job, one-shot, untampered install may accelerate the live check.
+(
+  export GITHUB_JOB=qualification GITHUB_REPOSITORY=closure-labs/maestro GITHUB_ACTIONS=true
+  export GITHUB_RUN_ID=42 GITHUB_RUN_ATTEMPT=1 GITHUB_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  export GITHUB_ENV="$temporary/handoff" RUNNER_TEMP="$temporary"
+  export MAESTRO_CI_MEASURE_PHASE=scan MAESTRO_CI_MEASURED=true
+  prefetch() {
+    : >"$GITHUB_ENV"
+    MAESTRO_FIXTURE_SECRET=private GRYPE_DB_UPDATE_URL=https://example.invalid/old-db \
+      "${MAESTRO_TEST_SECURITY_PREFETCH:?}"
+    local line
+    read -r line <"$GITHUB_ENV"
+    [[ $line =~ ^MAESTRO_GRYPE_HANDOFF=[a-f0-9]{32}:[a-f0-9]{64}$ ]]
+    export MAESTRO_GRYPE_HANDOFF=${line#*=}
+    staged="$RUNNER_TEMP/maestro-grype-${MAESTRO_GRYPE_HANDOFF%:*}"
+  }
+  prefetch
+  OVERLAP_CHECK="$temporary" EXPECT_PREFETCH=true "$MAESTRO_CI_SECURITY_SCAN"
+  [[ ! -e $staged && -e $temporary/grype && -e $temporary/cargo ]]
+  "$MAESTRO_CI_SECURITY_SCAN" # replay falls back to an empty cache
+  prefetch
+  GITHUB_RUN_ATTEMPT=2 "$MAESTRO_CI_SECURITY_SCAN"
+  prefetch
+  printf 'changed' >"$staged/vulnerability.db"
+  "$MAESTRO_CI_SECURITY_SCAN"
+  prefetch
+  ln -sf "$temporary/handoff" "$staged/import.json"
+  "$MAESTRO_CI_SECURITY_SCAN"
+  prefetch
+  if EXPECT_PREFETCH=true FAKE_GRYPE_UPDATE_FAILURE=true "$MAESTRO_CI_SECURITY_SCAN"; then
+    echo 'Prefetch bypassed a failed live update check.' >&2; exit 1
+  fi
+  [[ ! -e $temporary/report/security-result.json ]]
+)
+"$MAESTRO_CI_SECURITY_SCAN"
 # Reusing that successful output directory must yield current failure metadata,
 # with no previous finding verdict available to masquerade as this attempt.
 if FAKE_GRYPE_UPDATE_FAILURE=true "$MAESTRO_CI_SECURITY_SCAN" >/dev/null 2>&1; then
