@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Transport authenticated exact Nix closures between jobs without a public cache."""
 import argparse
-from contextlib import ExitStack
+from contextlib import closing, ExitStack
 import os
 import sys
 import time
@@ -15,6 +15,7 @@ import tarfile
 import tempfile
 import select
 import shutil
+import stat
 import threading
 
 sys.path.insert(0, os.environ.get('MAESTRO_DECISION_CORE', str((Path(__file__).parent / '../../authority/_source/decisions'))))
@@ -24,6 +25,7 @@ import destinations
 PART_BYTES = 1_800_000_000
 MAX_BYTES = 32 * 1024**3
 MAX_MEMBERS = 100_000
+READ_BLOCK = 128 * 1024
 PART = re.compile(r'distribution-cache\.tar\.part-[0-9]{3}')
 NAR = re.compile(r'sha256-[A-Za-z0-9+/]{43}=')
 STORE = re.compile(r'/nix/store/[a-z0-9]{32}-[^/\s]+')
@@ -237,7 +239,26 @@ def export(directory, roots):
         return manifest
 
 
+def _blocks(path, size):
+    # Re-open only regular files, including on the second pass. Never follow
+    # a replacement symlink or block on a FIFO substituted after inventory.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_size == size, 'Invalid distribution part')
+        while size:
+            length = min(size, READ_BLOCK)
+            chunk = stream.read(length)
+            require(len(chunk) == length, 'Truncated distribution part')
+            size -= length
+            yield chunk
+        require(not stream.read(1), 'Extended distribution part')
+
+
 def validate_manifest(directory, manifest):
+    return _validate_manifest(directory, manifest, None)
+
+
+def _validate_manifest(directory, manifest, checkpoints):
     require(isinstance(manifest, dict) and set(manifest) == {'schema', 'parts', 'archiveSha256', 'archiveSize'}
             and type(manifest['schema']) is int and manifest['schema'] == 1
             and isinstance(manifest['parts'], dict) and manifest['parts']
@@ -249,22 +270,61 @@ def validate_manifest(directory, manifest):
     actual = {p.name for p in directory.iterdir() if p.name.startswith('distribution-cache.tar.part-')}
     require(actual == set(parts), 'Missing or unexpected distribution transport parts')
     total = 0
+    archive = hashlib.sha256()
     for name in parts:
         record = manifest['parts'][name]
         path = directory / name
         require(PART.fullmatch(name) and isinstance(record, dict) and set(record) == {'sha256', 'size'}
                 and type(record['size']) is int and 0 < record['size'] <= PART_BYTES
                 and isinstance(record['sha256'], str) and re.fullmatch(r'[a-f0-9]{64}', record['sha256'])
-                and not path.is_symlink() and path.is_file() and path.stat().st_size == record['size']
-                and digest(path) == record['sha256'], 'Distribution transport part integrity mismatch')
+                and not path.is_symlink() and path.is_file() and path.stat().st_size == record['size'],
+                'Distribution transport part integrity mismatch')
         total += record['size']
+        require(total <= manifest['archiveSize'], 'Transport exceeds declared archive size')
+        part = hashlib.sha256()
+        for chunk in _blocks(path, record['size']):
+            part.update(chunk)
+            if checkpoints is not None:
+                archive.update(chunk)
+                checkpoints.append(archive.digest())
+        require(part.hexdigest() == record['sha256'], 'Distribution transport part integrity mismatch')
     require(total == manifest['archiveSize'], 'Transport part sizes differ from archive size')
+    if checkpoints is not None:
+        require(archive.hexdigest() == manifest['archiveSha256'], 'Reassembled distribution archive integrity mismatch')
     return parts
+
+
+def _verified_blocks(directory, manifest, parts, checkpoints):
+    # Prefix digests are in-memory snapshots of the authenticated archive.
+    # Recheck each prefix before tarfile sees even a header from that block.
+    archive = hashlib.sha256()
+    index = 0
+    for name in parts:
+        for chunk in _blocks(directory / name, manifest['parts'][name]['size']):
+            archive.update(chunk)
+            require(index < len(checkpoints) and archive.digest() == checkpoints[index],
+                    'Distribution transport changed after authentication')
+            index += 1
+            yield chunk
+    require(index == len(checkpoints), 'Incomplete distribution archive')
+
+
+class _ArchiveReader:
+    """Expose verified chunks to the forward-only tar reader."""
+    def __init__(self, chunks):
+        self.chunks = chunks
+        self.pending = b''
+
+    def read(self, size):
+        if not self.pending:
+            self.pending = next(self.chunks, b'')
+        result, self.pending = self.pending[:size], self.pending[size:]
+        return result
 
 
 def unpack(archive, cache):
     seen, total = set(), 0
-    with tarfile.open(archive, 'r:') as source:
+    with tarfile.open(fileobj=archive, mode='r|', bufsize=READ_BLOCK) as source:
         for member in source:
             name = safe_name(member.name)
             require(name not in seen and len(seen) < MAX_MEMBERS and (member.isfile() or member.isdir())
@@ -291,28 +351,32 @@ def restore(directory, manifest, roots, recursive_verify=True, closure_metadata=
     """Caller MUST authenticate scans/product/manifest before calling this function."""
     directory = Path(directory)
     expected = identities(roots)
-    parts = validate_manifest(directory, manifest)
+    checkpoints = []
+    started = time.monotonic()
+    parts = _validate_manifest(directory, manifest, checkpoints)
+    authenticated = time.monotonic()
     with tempfile.TemporaryDirectory() as temporary:
-        archive, cache = Path(temporary) / 'distribution-cache.tar', Path(temporary) / 'cache'
+        cache = Path(temporary) / 'cache'
         cache.mkdir()
-        hasher = hashlib.sha256()
-        with archive.open('xb') as target:
-            for name in parts:
-                with (directory / name).open('rb') as source:
-                    for block in iter(lambda: source.read(1024 * 1024), b''):
-                        target.write(block)
-                        hasher.update(block)
-        require(archive.stat().st_size == manifest['archiveSize'] and hasher.hexdigest() == manifest['archiveSha256'], 'Reassembled distribution archive integrity mismatch')
-        unpack(archive, cache)
+        with closing(_verified_blocks(directory, manifest, parts, checkpoints)) as chunks:
+            unpack(_ArchiveReader(chunks), cache)
+            # The tar end marker can precede archive padding or whole parts.
+            for _ in chunks:
+                pass
+        unpacked = time.monotonic()
         with operations.budget(600):
             retained = None
             if closure_metadata is not None:
                 retained = destinations.closure_identities(json.loads(command([
                     'nix', 'path-info', '--json', '--recursive', '--store', cache.as_uri(), *sorted(expected)], timeout=30)), expected)
+            copying = time.monotonic()
             command(['nix', 'copy', '--from', cache.as_uri(), '--no-check-sigs', *sorted(expected)], receipt_directory=directory)
+            copied = time.monotonic()
             verify_roots(roots)
+            checked = time.monotonic()
             if recursive_verify:
                 command(['nix', 'store', 'verify', '--no-trust', '--recursive', *sorted(expected)])
+            verified = time.monotonic()
             if retained is not None:
                 require(recursive_verify, 'Publication repair requires recursive byte verification')
                 local = destinations.closure_identities(json.loads(command([
@@ -320,6 +384,12 @@ def restore(directory, manifest, roots, recursive_verify=True, closure_metadata=
                 require(local == retained, 'Imported closure differs from authenticated retained identities')
                 Path(closure_metadata).write_text(json.dumps({path: {'narHash': digest}
                     for path, digest in retained.items()}, sort_keys=True) + '\n')
+    print('Distribution restore timing ' + json.dumps({
+        'archiveBytes': manifest['archiveSize'], 'parts': len(parts), 'roots': len(expected),
+        'authenticateSeconds': round(authenticated - started, 3), 'unpackSeconds': round(unpacked - authenticated, 3),
+        'copySeconds': round(copied - copying, 3), 'rootsSeconds': round(checked - copied, 3),
+        'recursiveVerifySeconds': round(verified - checked, 3) if recursive_verify else None,
+    }), file=sys.stderr)
 
 
 def main():
