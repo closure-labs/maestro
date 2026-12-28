@@ -49,6 +49,7 @@ RISK_POLICY_FILES=(
     'modules/ci/security/_source/security-verdict.py',
     'modules/ci/security/_source/security-normalize.py',
     'modules/ci/security/_source/security-scan.sh',
+    'modules/ci/security/_source/grype-handoff.py',
     'modules/release/publication/_source/native-release-stage.py',
     'modules/release/publication/_source/native-release-publish.py',
     'modules/release/publication/_source/publication-assets.py',

@@ -56,7 +56,8 @@
           bash ./modules/ci/security/_tests/security-contracts.sh
           bash ./modules/ci/security/_tests/evidence-download.sh
           bash ./modules/ci/security/_tests/provenance-requests.sh
-          bash ./modules/ci/security/_tests/security-scan.sh
+          MAESTRO_TEST_SECURITY_PREFETCH=${lib.getExe packages.maestro-ci-security-prefetch} \
+            bash ./modules/ci/security/_tests/security-scan.sh
           bash ./modules/ci/checks/_tests/codeql-rust-toolchain.sh ${lib.getExe packages.maestro-ci-codeql-rust-toolchain}
           PYTHONDONTWRITEBYTECODE=1 python3 modules/ci/authority/_tests/decision-observations.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s modules/ci/authority/_tests/decisions -p '*.py'

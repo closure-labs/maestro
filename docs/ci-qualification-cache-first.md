@@ -80,6 +80,27 @@ failures do not trigger another identity, registry selection or approval waiver.
 | Configured-cache hit | 1 | 0 | 0 | 1 |
 | Cache miss | 1 | 1 | 1 | 1 |
 
+These counts refer to artifacts. On Linux, qualification requests the first
+32 MiB of a large companion ZIP, then four disjoint ranges under one shared
+deadline. A server returning the entire ZIP on the first request needs no
+further requests. The complete archive digest must match before extraction.
+The separate installer download and its boot evidence checks are unchanged.
+
+Restore checks every part and the complete tar digest before unpacking. It
+rechecks the authenticated prefixes while reading the parts directly, avoiding
+a second full-sized tar file. A mismatch, including in trailing data, stops
+the import. Logs separate download, ZIP digest, extraction, authentication,
+unpacking, Nix copy and recursive verification times.
+
+The qualification job can fetch a fresh Grype database while restoring the
+closure. Only a successful restore forwards the single-use, same-job handoff.
+The scan rechecks the bytes, tool, run, attempt and revision, then requires a
+live update check, database integrity, age and working Nix and npm canaries.
+Missing or invalid handoffs start with an empty database. RustSec runs alongside
+the canary with its own fresh database. Both scanners must still succeed.
+Database preparation overlaps restore, so only the final wait contributes
+additional wall time. No database or approval is shared across jobs.
+
 A configured-cache hit can still download NARs; this is not a zero-network or
 wire-byte savings claim. A cache miss can add up to 15 seconds for the probe;
 an availability race after a successful probe can add up to 120 seconds before

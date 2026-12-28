@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Download data from a completed protected producer without executing its tree."""
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 import hashlib
 import importlib.util
 import json
@@ -9,6 +11,7 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tempfile
+import time
 import zipfile
 import sys
 sys.path.insert(0, os.environ.get('MAESTRO_DECISION_CORE', str(Path(__file__).with_name('decisions'))))
@@ -55,21 +58,74 @@ def extract(archive, output):
         source.extractall(output)
 
 
-def download_archive(artifact, output):
+RANGE_THRESHOLD = 512 * 1024**2
+FIRST_RANGE = 32 * 1024**2
+
+
+def download_ranges(endpoint, archive, size):
+    """Split one exact companion ZIP, sharing the existing transfer deadline."""
+    def fetch(start, stop):
+        # Separate open file descriptions give each gh process its own cursor.
+        # Do not expose redirect URLs or pass an API credential to another tool.
+        with open(f'/proc/self/fd/{archive.fileno()}', 'r+b', buffering=0) as target:
+            target.seek(start)
+            operations.run(['gh', 'api', '-H', f'Range: bytes={start}-{stop-1}', endpoint],
+                           stdout=target, stderr=subprocess.DEVNULL, check=True, timeout=900)
+            return target.tell() - start
+
+    with operations.budget(900):
+        first = fetch(0, FIRST_RANGE)
+        if first == size:
+            # The service ignored Range. Keep this complete response and
+            # verify it normally. Do not repeat the multi-GiB download.
+            return 1
+        if first != FIRST_RANGE:
+            raise ValueError('Unexpected initial distribution range length')
+        bounds = [FIRST_RANGE + (size - FIRST_RANGE) * i // 4 for i in range(5)]
+        with ThreadPoolExecutor(max_workers=4) as pool, operations.cancellation_scope() as cancelled:
+            pending = {pool.submit(copy_context().run, fetch, a, b): b - a
+                       for a, b in zip(bounds, bounds[1:])}
+            try:
+                for future in as_completed(pending):
+                    if future.result() != pending[future]:
+                        raise ValueError('Unexpected distribution range length')
+            finally:
+                cancelled.set()
+    return 5
+
+
+def download_archive(artifact, output, *, qualification=False):
     digest = artifact.get("digest", "")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ValueError("Artifact has no immutable archive digest")
+    endpoint = f"repos/{REPOSITORY}/actions/artifacts/{artifact['id']}/zip"
+    size = artifact.get('size_in_bytes')
+    split = (qualification and sys.platform == 'linux' and Path('/proc/self/fd').is_dir()
+             and type(size) is int and RANGE_THRESHOLD <= size <= 32 * 1024**3)
     with tempfile.TemporaryFile() as archive:
-        operations.run(["gh", "api", f"repos/{REPOSITORY}/actions/artifacts/{artifact['id']}/zip"],
-                       stdout=archive, check=True, timeout=900)
+        start = time.monotonic()
+        requests = 1
+        if split:
+            requests = download_ranges(endpoint, archive, size)
+            if os.fstat(archive.fileno()).st_size != size:
+                raise ValueError('Distribution archive size mismatch')
+        else:
+            operations.run(["gh", "api", endpoint], stdout=archive, check=True, timeout=900)
+        received = time.monotonic()
         archive.seek(0)
         if hashlib.file_digest(archive, "sha256").hexdigest() != digest.removeprefix("sha256:"):
             raise ValueError("Downloaded artifact archive differs from authenticated metadata")
+        verified = time.monotonic()
         archive.seek(0)
         extract(archive, output)
+        if qualification:
+            print('Qualification transport timing ' + json.dumps({
+                'bytes': os.fstat(archive.fileno()).st_size, 'requests': requests,
+                'downloadSeconds': round(received-start, 3), 'digestSeconds': round(verified-received, 3),
+                'extractSeconds': round(time.monotonic()-verified, 3)}), file=sys.stderr)
 
 
-def distribution_transport(evidence, scans, run, inventory):
+def distribution_transport(evidence, scans, run, inventory, *, qualification=False):
     """Rejoin separately retained data only after checking the producer documents.
 
     Old protected producers bundled the parts. New CI producers retain the same
@@ -99,7 +155,7 @@ def distribution_transport(evidence, scans, run, inventory):
     # when the runner mounts its temporary directory on a different device.
     with tempfile.TemporaryDirectory(dir=evidence) as temporary:
         directory = Path(temporary)
-        download_archive(companions[0], directory)
+        download_archive(companions[0], directory, qualification=qualification)
         # Reject metadata, directories and unexpected parts before merging any
         # bytes into the authenticated evidence tree.
         parts = transfer.validate_manifest(directory, scans['transport'])

@@ -5,7 +5,7 @@ in {
     "ci:boot:evidence".exec = runFlakePackage "maestro-ci-boot-evidence" "";
     "ci:boot:verify-local-result".exec = runFlakePackage "maestro-ci-verify-local-boot-result" "";
     "ci:build:installer".exec = runFlakePackage "maestro-ci-build-installer" "";
-    "ci:qualification:restore".exec = runFlakePackage "maestro-ci-qualification-restore" "";
+    "ci:qualification:restore".exec = runFlakePackage "maestro-ci-prepare-qualification" "";
     "ci:qualification:resolve".exec = runFlakePackage "maestro-ci-resolve-qualification" "";
     "ci:qualification:assemble".exec = runFlakePackage "maestro-ci-qualification-assets" "";
     "ci:qualification:sign-check".exec = runFlakePackage "maestro-ci-sign-check" "";

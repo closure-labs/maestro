@@ -60,6 +60,7 @@ class Nix:
         else:
             assert args[2] == '--from' and args[4] == '--no-check-sigs'
             restored = Path(urlparse(args[3]).path)
+            assert not (restored.parent / 'distribution-cache.tar').exists()
             assert (restored / 'nar' / 'fixture.nar.xz').read_bytes() == b'compressed immutable NAR bytes'
         return b''
 
@@ -94,6 +95,10 @@ with tempfile.TemporaryDirectory() as temporary, patch.object(cache, 'command', 
             assert len(names) == (len(archive) + limit - 1) // limit
             for index, name in enumerate(names):
                 assert (directory / name).read_bytes() == archive[index * limit:(index + 1) * limit]
+            # Split both headers and file payloads across authentication blocks
+            # and across parts, including non-aligned final parts.
+            with patch.object(cache, 'READ_BLOCK', 339):
+                cache.restore(directory, manifest, roots)
 
     # Failure after a completed part must also remove the unfinished part.
     failed = base / 'failed'
@@ -132,12 +137,18 @@ with tempfile.TemporaryDirectory() as temporary:
         manifest = cache.export(first, roots)
         again = cache.export(second, roots)
         assert manifest == again and len(manifest['parts']) > 1
-        cache.restore(first, manifest, roots)
+        with patch.object(sys, 'stderr', io.StringIO()) as log:
+            cache.restore(first, manifest, roots)
+        timing = json.loads(log.getvalue().removeprefix('Distribution restore timing '))
+        assert (timing['archiveBytes'], timing['parts'], timing['roots']) == (10240, 3, 1)
+        assert all(timing[field] >= 0 for field in ('authenticateSeconds', 'unpackSeconds',
+                   'copySeconds', 'rootsSeconds', 'recursiveVerifySeconds'))
         assert any(args[:3] == ['nix', 'copy', '--from'] for args in nix.calls)
         before = len(nix.calls)
         bad = deepcopy(manifest)
         bad['archiveSha256'] = 'f' * 64
-        reject(lambda: cache.restore(first, bad, roots))
+        with patch.object(cache, 'unpack', side_effect=AssertionError('unauthenticated archive reached tar')):
+            reject(lambda: cache.restore(first, bad, roots))
         assert len(nix.calls) == before
         extra = first / 'distribution-cache.tar.part-999'
         extra.write_bytes(b'extra')
@@ -148,6 +159,30 @@ with tempfile.TemporaryDirectory() as temporary:
         part.write_bytes(b'x' + original[1:])
         reject(lambda: cache.restore(first, manifest, roots))
         part.write_bytes(original)
+
+        # After authentication, reject a changed header before parsing it and
+        # a changed padding-only part even after tarfile stops reading.
+        unpack = cache.unpack
+        def corrupt_header(reader, output):
+            part.write_bytes(b'x' + original[1:])
+            with patch.object(tarfile.TarInfo, 'frombuf', side_effect=AssertionError('tampered header parsed')):
+                unpack(reader, output)
+
+        with patch.object(cache, 'unpack', side_effect=corrupt_header):
+            reject(lambda: cache.restore(first, manifest, roots))
+        part.write_bytes(original)
+        last = first / sorted(manifest['parts'])[-1]
+        padding = last.read_bytes()
+        assert not any(padding)
+
+        def corrupt_tail(reader, output):
+            unpack(reader, output)
+            last.write_bytes(padding[:-1] + b'x')
+
+        with patch.object(cache, 'unpack', side_effect=corrupt_tail):
+            reject(lambda: cache.restore(first, manifest, roots))
+        last.write_bytes(padding)
+        assert len(nix.calls) == before
         extra.symlink_to(part)
         bad = deepcopy(manifest)
         bad['parts'][extra.name] = {'sha256': cache.digest(part), 'size': part.stat().st_size}
